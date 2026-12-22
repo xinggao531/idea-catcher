@@ -1,8 +1,8 @@
 // Offline support: the app shell is cached so the app opens (and records notes)
 // with no signal. Notes captured offline are filed by keywords and can be
-// re-sorted with Claude later from Settings.
+// re-sorted with AI later from Settings.
 
-const CACHE = 'idea-catcher-v1';
+const CACHE = 'idea-catcher-v3';
 const SHELL = [
   './',
   'index.html',
@@ -10,6 +10,9 @@ const SHELL = [
   'app.js',
   'db.js',
   'ai.js',
+  'sync.js',
+  'privacy.html',
+  'terms.html',
   'vendor/anthropic-sdk.js',
   'manifest.webmanifest',
   'icons/icon-180.png',
@@ -33,7 +36,8 @@ self.addEventListener('activate', (e) => {
 // Network first for our own files (so updates show up), cache when offline.
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  // Account and sync requests always go to the network, never the cache.
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {

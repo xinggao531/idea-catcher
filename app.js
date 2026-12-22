@@ -1,5 +1,7 @@
 import * as db from './db.js';
-import { CATEGORIES, KINDS, categoryById, hasKey, organizeWithClaude, organizeOffline } from './ai.js';
+import * as sync from './sync.js';
+import { CATEGORIES, KINDS, categoryById, organizeOffline } from './ai.js';
+import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, setKey, setModel, setProvider, suggestModel } from './ai.js';
 
 const PENDING = '__pending';
 const app = document.getElementById('app');
@@ -160,11 +162,11 @@ async function sortText({ text, imageBlob, createdAt, projects }) {
   if (hasKey() && navigator.onLine) {
     try {
       const image = imageBlob ? { base64: await blobToBase64(imageBlob), mediaType: imageBlob.type || 'image/jpeg' } : null;
-      const items = await organizeWithClaude({ text, image, projects, when: new Date(createdAt) });
-      return { items, by: 'claude' };
+      const items = await organizeWithAI({ text, image, projects, when: new Date(createdAt) });
+      return { items, by: 'ai' };
     } catch (e) {
       console.error(e);
-      toast(`Couldn't reach Claude (${e.message || e}). Filed by keywords for now.`, 4000);
+      toast(`Couldn't reach ${PROVIDERS[getProvider()].short} (${e.message || e}). Filed by keywords for now.`, 5000);
     }
   }
   return { items: organizeOffline({ text: text || 'Screenshot', projects }), by: 'keywords' };
@@ -214,15 +216,15 @@ async function fileNote(pending) {
         organizedBy: by,
       });
     }
-    toast(`Filed under ${[...names].join(', ')}${by === 'claude' ? ' ✨' : ''}`);
+    toast(`Filed under ${[...names].join(', ')}${by === 'ai' ? ' ✨' : ''}`);
   } finally {
     setBusy(false);
     render();
   }
 }
 
-// Re-sort notes that were filed by keywords (no key / offline at the time).
-async function resortWithClaude() {
+// Re-sort notes that were filed by keywords (no key / offline at the time) with the chosen AI.
+async function resortWithAI() {
   const notes = (await db.getAll('notes')).filter((n) => n.organizedBy === 'keywords');
   const images = (await db.getAll('images')).filter((i) => i.organizedBy === 'keywords');
   if (!notes.length && !images.length) return toast('Nothing to re-sort.');
@@ -232,7 +234,7 @@ async function resortWithClaude() {
     const projects = await db.getAll('projects');
     const autoProjects = new Set();
     for (const n of notes) {
-      const items = await organizeWithClaude({ text: n.raw || n.text, projects, when: new Date(n.createdAt) });
+      const items = await organizeWithAI({ text: n.raw || n.text, projects, when: new Date(n.createdAt) });
       autoProjects.add(n.projectId);
       for (const [i, item] of items.entries()) {
         const project = await resolveProject(item, projects);
@@ -244,13 +246,13 @@ async function resortWithClaude() {
           text: item.note,
           kind: item.kind,
           tags: item.tags,
-          organizedBy: 'claude',
+          organizedBy: 'ai',
         });
       }
       done++;
     }
     for (const img of images) {
-      const items = await organizeWithClaude({
+      const items = await organizeWithAI({
         text: '',
         image: { base64: await blobToBase64(img.blob), mediaType: img.blob.type || 'image/jpeg' },
         projects,
@@ -258,7 +260,7 @@ async function resortWithClaude() {
       });
       autoProjects.add(img.projectId);
       const project = await resolveProject(items[0], projects);
-      await db.put('images', { ...img, projectId: project.id, caption: items[0].title, description: items[0].note, organizedBy: 'claude' });
+      await db.put('images', { ...img, projectId: project.id, caption: items[0].title, description: items[0].note, organizedBy: 'ai' });
       done++;
     }
     // Drop keyword "inbox" projects that are now empty.
@@ -513,7 +515,7 @@ async function captureView() {
     { class: 'view capture' },
     header('Idea Catcher', h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍')),
     !hasKey() &&
-      h('a', { class: 'banner', href: '#/settings' }, 'Add a Claude API key in Settings to have notes sorted into projects automatically. Until then they are filed by keywords.'),
+      h('a', { class: 'banner', href: '#/settings' }, 'Connect Claude, ChatGPT or Gemini in Settings to have notes sorted into projects automatically. Until then they are filed by keywords.'),
     h('section', { class: 'recorder' }, mic, status),
     textarea,
     preview,
@@ -925,12 +927,16 @@ function openNote(note) {
 let lastQuery = '';
 
 async function searchView() {
-  const { projects, notes, images } = await loadAll();
-  const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
   const results = h('div', { class: 'notes' });
+  let runId = 0;
 
-  const run = (q) => {
+  // Reads fresh data on every search, so notes synced from other devices show up.
+  const run = async (q) => {
     lastQuery = q;
+    const mine = ++runId;
+    const { projects, notes, images } = await loadAll();
+    if (mine !== runId) return;
+    const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     results.replaceChildren();
     if (!terms.length) return results.append(h('p', { class: 'muted center' }, 'Search every note, tag, project and screenshot caption.'));
@@ -962,8 +968,113 @@ async function searchView() {
 
 // ---------- settings ----------
 
+const cachedModels = (p) => {
+  if (PROVIDERS[p].models) return PROVIDERS[p].models;
+  try {
+    return JSON.parse(localStorage.getItem(`ic.models.${p}`)) || [];
+  } catch {
+    return [];
+  }
+};
+
+// Pick the AI provider, its key and its model.
+function aiSection(keywordCount) {
+  const p = getProvider();
+  const info = PROVIDERS[p];
+
+  const providerPicker = h(
+    'div',
+    { class: 'tabs', role: 'radiogroup', 'aria-label': 'AI provider' },
+    Object.entries(PROVIDERS).map(([id, prov]) =>
+      h(
+        'button',
+        {
+          class: `tab ${id === p ? 'active' : ''}`,
+          role: 'radio',
+          'aria-checked': id === p ? 'true' : 'false',
+          onclick: () => {
+            setProvider(id);
+            render();
+          },
+        },
+        prov.short
+      )
+    )
+  );
+
+  const keyInput = h('input', { type: 'password', autocomplete: 'off', placeholder: info.keyHint, value: getKey(p), 'aria-label': `${info.short} API key` });
+
+  const models = cachedModels(p);
+  const current = getModel(p);
+  const modelSelect = h(
+    'select',
+    { 'aria-label': 'Model', onchange: (e) => setModel(p, e.target.value) },
+    !models.length && h('option', { value: '' }, getKey(p) ? 'Tap “Save” to load models' : 'Add a key to load models'),
+    models.map((m) => h('option', { value: m.id, selected: m.id === current }, m.label)),
+    current && !models.some((m) => m.id === current) ? h('option', { value: current, selected: true }, current) : null
+  );
+  const customModel = h('input', {
+    type: 'text',
+    placeholder: 'Or type a model ID',
+    autocapitalize: 'off',
+    autocorrect: 'off',
+    spellcheck: false,
+    'aria-label': 'Model ID',
+  });
+
+  const save = async () => {
+    const key = keyInput.value.trim();
+    setKey(p, key);
+    if (!key) {
+      toast('Key removed');
+      return render();
+    }
+    if (customModel.value.trim()) setModel(p, customModel.value.trim());
+    if (!info.models) {
+      // Load the models this key can use, which also checks the key works.
+      try {
+        const list = await listModels(p, key);
+        localStorage.setItem(`ic.models.${p}`, JSON.stringify(list));
+        if (!getModel(p) || !list.some((m) => m.id === getModel(p))) {
+          if (!customModel.value.trim()) setModel(p, suggestModel(p, list));
+        }
+        toast(`Key saved · ${list.length} models available`);
+      } catch (e) {
+        toast(`Key saved, but the model list failed to load: ${e.message}. You can type a model ID instead.`, 6000);
+      }
+    } else {
+      toast('Key saved');
+    }
+    render();
+  };
+
+  return h(
+    'section',
+    { class: 'card-section' },
+    h('h2', {}, 'AI that sorts your notes'),
+    providerPicker,
+    h('label', { class: 'small muted' }, `${info.label} API key`),
+    keyInput,
+    h('label', { class: 'small muted' }, 'Model'),
+    modelSelect,
+    !info.models && customModel,
+    h(
+      'p',
+      { class: 'muted small' },
+      `Used to sort notes into projects, clean up dictation and read screenshots. The key is stored only on this phone and sent only to ${info.label.match(/\((.*)\)/)[1]}. Get one at ${info.keyUrl}. Each note is one small request billed to your key.`
+    ),
+    h(
+      'div',
+      { class: 'row' },
+      h('button', { class: 'primary', onclick: save }, 'Save'),
+      !info.models && getKey(p) ? h('button', { class: 'secondary', onclick: save }, '↻ Refresh models') : null,
+      keywordCount && hasKey() ? h('button', { class: 'secondary', onclick: resortWithAI }, `Re-sort ${keywordCount} with ${PROVIDERS[p].short}`) : null
+    ),
+    hasKey() && h('p', { class: 'small' }, `Now sorting with ${aiName()}.`)
+  );
+}
+
 async function settingsView() {
-  const keyInput = h('input', { type: 'password', autocomplete: 'off', placeholder: 'sk-ant-…', value: localStorage.getItem('ic.apiKey') || '' });
   const keywordCount =
     (await db.getAll('notes')).filter((n) => n.organizedBy === 'keywords').length +
     (await db.getAll('images')).filter((i) => i.organizedBy === 'keywords').length;
@@ -980,32 +1091,8 @@ async function settingsView() {
         h('h2', {}, 'Put it on your Home Screen'),
         h('ol', {}, h('li', {}, 'Open this page in Safari.'), h('li', {}, 'Tap the Share button, then “Add to Home Screen”.'), h('li', {}, 'Open Idea Catcher from its icon; it runs full screen like an app.'))
       ),
-    h(
-      'section',
-      { class: 'card-section' },
-      h('h2', {}, 'Claude API key'),
-      h('p', { class: 'muted small' }, 'Used to sort notes into projects, clean up dictation and read screenshots. It is stored only on this phone and sent only to Anthropic. Get one at console.anthropic.com.'),
-      keyInput,
-      h(
-        'div',
-        { class: 'row' },
-        h(
-          'button',
-          {
-            class: 'primary',
-            onclick: () => {
-              const v = keyInput.value.trim();
-              if (v) localStorage.setItem('ic.apiKey', v);
-              else localStorage.removeItem('ic.apiKey');
-              toast(v ? 'Key saved' : 'Key removed');
-              render();
-            },
-          },
-          'Save key'
-        ),
-        keywordCount && hasKey() ? h('button', { class: 'secondary', onclick: resortWithClaude }, `Re-sort ${keywordCount} with Claude`) : null
-      )
-    ),
+    accountSection(),
+    aiSection(keywordCount),
     h(
       'section',
       { class: 'card-section' },
@@ -1032,7 +1119,13 @@ async function settingsView() {
       'section',
       { class: 'card-section' },
       h('h2', {}, 'Backup'),
-      h('p', { class: 'muted small' }, 'Notes live on this phone only. Export a backup now and then (save it to Files or iCloud Drive).'),
+      h(
+        'p',
+        { class: 'muted small' },
+        sync.getAccount()?.storage === 'cloud'
+          ? 'Your notes are synced to your account. You can still save a backup file of what is on this device.'
+          : 'Notes live on this device only. Export a backup now and then (save it to Files or iCloud Drive), or create an account above.'
+      ),
       h(
         'div',
         { class: 'row' },
@@ -1081,15 +1174,348 @@ async function settingsView() {
         {
           class: 'danger-btn',
           onclick: async () => {
-            if (!confirm('Delete ALL projects, notes and images on this phone?')) return;
+            const cloud = sync.getAccount()?.storage === 'cloud';
+            if (!confirm(cloud ? 'Delete ALL projects, notes and images, here and on all your devices?' : 'Delete ALL projects, notes and images on this device?')) return;
             if (!confirm('Really? This cannot be undone.')) return;
-            await db.clearAll();
+            if (cloud) {
+              // Tombstones, so the deletes sync to the cloud and other devices.
+              for (const store of ['projects', 'notes', 'images']) for (const r of await db.getAll(store)) await db.remove(store, r.id);
+            } else await db.clearAll();
             toast('Everything deleted');
             render();
           },
         },
-        'Delete everything'
+        'Delete all notes'
       )
+    ),
+    h('p', { class: 'muted small center' }, h('a', { href: 'privacy.html' }, 'Privacy'), ' · ', h('a', { href: 'terms.html' }, 'Terms'))
+  );
+}
+
+// ---------- account ----------
+
+function ago(ts) {
+  if (!ts) return 'not yet';
+  const s = Math.round((Date.now() - ts) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return fmtTime(ts);
+}
+
+function passwordSheet({ title, fields, submit, danger, onSubmit }) {
+  overlay((close) => {
+    const inputs = fields.map((f) => h('input', { type: 'password', autocomplete: f.autocomplete, placeholder: f.label, 'aria-label': f.label, required: true }));
+    const error = h('p', { class: 'form-error', role: 'alert' });
+    const button = h('button', { class: danger ? 'danger-btn' : 'primary', type: 'submit' }, submit);
+    return h(
+      'form',
+      {
+        class: 'viewer',
+        onsubmit: async (e) => {
+          e.preventDefault();
+          button.disabled = true;
+          error.textContent = '';
+          try {
+            await onSubmit(inputs.map((i) => i.value));
+            close();
+          } catch (err) {
+            error.textContent = err.message;
+            button.disabled = false;
+          }
+        },
+      },
+      h('h3', {}, title),
+      inputs,
+      error,
+      button
+    );
+  });
+}
+
+function authForm() {
+  let mode = localStorage.getItem('ic.authMode') || 'signup';
+  const wrap = h('div', { class: 'auth' });
+  const draw = () => {
+    const email = h('input', { type: 'email', autocomplete: 'username', placeholder: 'Email', 'aria-label': 'Email', required: true, autocapitalize: 'off' });
+    const password = h('input', {
+      type: 'password',
+      autocomplete: mode === 'signup' ? 'new-password' : 'current-password',
+      placeholder: mode === 'signup' ? 'Password (at least 10 characters)' : 'Password',
+      'aria-label': 'Password',
+      required: true,
+      minlength: mode === 'signup' ? '10' : null,
+    });
+    const error = h('p', { class: 'form-error', role: 'alert' });
+    const button = h('button', { class: 'primary', type: 'submit' }, mode === 'signup' ? 'Create account' : 'Sign in');
+    const switchMode = (m) => {
+      mode = m;
+      localStorage.setItem('ic.authMode', m);
+      draw();
+    };
+    wrap.replaceChildren(
+      h(
+        'div',
+        { class: 'tabs', role: 'tablist' },
+        h('button', { type: 'button', class: `tab ${mode === 'signup' ? 'active' : ''}`, onclick: () => switchMode('signup') }, 'Create account'),
+        h('button', { type: 'button', class: `tab ${mode === 'signin' ? 'active' : ''}`, onclick: () => switchMode('signin') }, 'Sign in')
+      ),
+      h(
+        'form',
+        {
+          class: 'auth-form',
+          onsubmit: async (e) => {
+            e.preventDefault();
+            button.disabled = true;
+            error.textContent = '';
+            try {
+              const before = await db.countLive();
+              if (mode === 'signup') await sync.signUp(email.value.trim(), password.value);
+              else await sync.signIn(email.value.trim(), password.value);
+              toast(before ? `Signed in. Adding ${before} item${before === 1 ? '' : 's'} from this device to your account…` : 'Signed in', 4000);
+              render();
+            } catch (err) {
+              error.textContent = err.message;
+              button.disabled = false;
+            }
+          },
+        },
+        email,
+        password,
+        error,
+        button,
+        mode === 'signup'
+          ? h('p', { class: 'muted small' }, 'By creating an account you agree to the ', h('a', { href: 'terms.html' }, 'Terms'), ' and ', h('a', { href: 'privacy.html' }, 'Privacy policy'), '.')
+          : h(
+              'button',
+              {
+                type: 'button',
+                class: 'link',
+                onclick: async () => {
+                  const addr = email.value.trim() || prompt('Your account email');
+                  if (!addr) return;
+                  try {
+                    await sync.forgotPassword(addr);
+                    toast('If that email has an account, a reset link is on its way.', 4000);
+                  } catch (err) {
+                    toast(err.message, 4000);
+                  }
+                },
+              },
+              'Forgot password?'
+            )
+      )
+    );
+  };
+  draw();
+  return wrap;
+}
+
+function accountSection() {
+  const available = sync.isServerAvailable();
+  const account = sync.getAccount();
+  if (available === false) {
+    return h(
+      'section',
+      { class: 'card-section' },
+      h('h2', {}, 'Account'),
+      h('p', { class: 'muted small' }, 'Accounts and cloud sync work when Idea Catcher is opened from its own server address. This copy keeps notes in this browser only.')
+    );
+  }
+  if (!account) {
+    return h(
+      'section',
+      { class: 'card-section' },
+      h('h2', {}, 'Account'),
+      h(
+        'p',
+        { class: 'muted small' },
+        "You're using Idea Catcher as a guest: notes are saved in this browser only. Create a free account to keep them safe and use them on your other devices. Notes already here are added to your account."
+      ),
+      authForm()
+    );
+  }
+
+  const storageOption = (value, title, detail) =>
+    h(
+      'label',
+      { class: 'choice' },
+      h('input', {
+        type: 'radio',
+        name: 'storage',
+        value,
+        checked: account.storage === value,
+        onchange: async () => {
+          if (value === 'device' && !confirm('Stop syncing? New notes stay on this device. Notes already in the cloud stay there until you delete your account.')) return render();
+          try {
+            await sync.setStorage(value);
+            toast(value === 'cloud' ? 'Syncing with Idea Catcher cloud' : 'Saving to this device only');
+          } catch (e) {
+            toast(e.message, 4000);
+          }
+          render();
+        },
+      }),
+      h('span', {}, h('strong', {}, title), h('br'), h('span', { class: 'muted small' }, detail))
+    );
+
+  const st = sync.syncState;
+  return h(
+    'section',
+    { class: 'card-section' },
+    h('h2', {}, 'Account'),
+    h('p', {}, 'Signed in as ', h('strong', {}, account.email)),
+    account.verified
+      ? h('p', { class: 'small' }, '✓ Email confirmed')
+      : h(
+          'p',
+          { class: 'small' },
+          'Please confirm your email: we sent you a link. ',
+          h(
+            'button',
+            {
+              class: 'link',
+              onclick: async () => {
+                try {
+                  const r = await sync.resendVerification();
+                  toast(r.alreadyVerified ? 'Already confirmed' : r.sent === false ? "The server couldn't send email yet." : 'Link sent. Check your inbox.', 4000);
+                } catch (e) {
+                  toast(e.message, 4000);
+                }
+              },
+            },
+            'Send it again'
+          ),
+          !account.emailConfigured && h('span', { class: 'muted' }, ' (Email sending is not set up on the server yet.)')
+        ),
+    h('h3', { class: 'subhead' }, 'Where your notes are stored'),
+    storageOption('cloud', 'Idea Catcher cloud', 'Synced across your devices. Stored on the Idea Catcher server.'),
+    storageOption('device', 'This device only', 'Nothing is uploaded. Notes stay in this browser.'),
+    h('p', { class: 'muted small' }, 'Google Drive, Supabase and Notion are coming next.'),
+    account.storage === 'cloud' &&
+      h(
+        'div',
+        { class: 'row' },
+        h('span', { class: 'small muted' }, st.error ? `Sync problem: ${st.error}` : st.syncing ? 'Syncing…' : `Last synced ${ago(st.lastSync)}`),
+        h(
+          'button',
+          {
+            class: 'link',
+            onclick: async () => {
+              await sync.syncNow();
+              toast(sync.syncState.error ? `Sync problem: ${sync.syncState.error}` : 'Up to date');
+              render();
+            },
+          },
+          'Sync now'
+        )
+      ),
+    h(
+      'div',
+      { class: 'row' },
+      h('a', { class: 'secondary btn-link', href: sync.exportUrl, download: '' }, 'Download my data'),
+      h(
+        'button',
+        {
+          class: 'secondary',
+          onclick: () =>
+            passwordSheet({
+              title: 'Change password',
+              fields: [
+                { label: 'Current password', autocomplete: 'current-password' },
+                { label: 'New password (at least 10 characters)', autocomplete: 'new-password' },
+              ],
+              submit: 'Change password',
+              onSubmit: async ([current, next]) => {
+                await sync.changePassword(current, next);
+                toast('Password changed. Other devices were signed out.', 4000);
+              },
+            }),
+        },
+        'Change password'
+      ),
+      h(
+        'button',
+        {
+          class: 'secondary',
+          onclick: async () => {
+            const cloud = account.storage === 'cloud';
+            if (!confirm(cloud ? 'Sign out? Your notes are saved in your account and will be removed from this device.' : 'Sign out? Your notes stay on this device.')) return;
+            try {
+              await sync.signOut({ keepLocal: !cloud });
+              toast('Signed out');
+            } catch (e) {
+              toast(`Couldn't finish syncing, so you're still signed in: ${e.message}`, 5000);
+            }
+            render();
+          },
+        },
+        'Sign out'
+      )
+    ),
+    h(
+      'button',
+      {
+        class: 'danger-btn',
+        onclick: () =>
+          passwordSheet({
+            title: 'Delete your account?',
+            fields: [{ label: 'Your password', autocomplete: 'current-password' }],
+            submit: 'Delete account and all its notes',
+            danger: true,
+            onSubmit: async ([password]) => {
+              await sync.deleteAccount(password);
+              toast('Your account and its notes were deleted.', 4000);
+              render();
+            },
+          }),
+      },
+      'Delete account'
+    )
+  );
+}
+
+async function verifyView(token) {
+  const msg = h('p', {}, 'Confirming your email…');
+  sync
+    .verifyEmail(token)
+    .then(async () => {
+      await sync.loadAccount();
+      toast('Email confirmed ✓');
+      location.hash = '#/settings';
+    })
+    .catch((e) => (msg.textContent = e.message));
+  return h('main', { class: 'view' }, header('Confirm email'), msg, h('a', { class: 'link', href: '#/settings' }, 'Go to Settings'));
+}
+
+function resetView(token) {
+  const password = h('input', { type: 'password', autocomplete: 'new-password', placeholder: 'New password (at least 10 characters)', 'aria-label': 'New password', required: true, minlength: '10' });
+  const error = h('p', { class: 'form-error', role: 'alert' });
+  const button = h('button', { class: 'primary', type: 'submit' }, 'Save new password');
+  return h(
+    'main',
+    { class: 'view' },
+    header('New password'),
+    h(
+      'form',
+      {
+        class: 'card-section',
+        onsubmit: async (e) => {
+          e.preventDefault();
+          button.disabled = true;
+          try {
+            await sync.resetPassword(token, password.value);
+            toast('Password saved. You are signed in.', 4000);
+            location.hash = '#/settings';
+          } catch (err) {
+            error.textContent = err.message;
+            button.disabled = false;
+          }
+        },
+      },
+      h('p', { class: 'muted small' }, 'Choose a new password. Other devices will be signed out.'),
+      password,
+      error,
+      button
     )
   );
 }
@@ -1119,6 +1545,12 @@ async function render() {
   } else if (route === 'settings') {
     view = await settingsView();
     active = 'settings';
+  } else if (route === 'verify' && id) {
+    view = await verifyView(id);
+    active = 'settings';
+  } else if (route === 'reset' && id) {
+    view = resetView(id);
+    active = 'settings';
   } else {
     // Re-rendering the capture screen while typing would steal focus.
     if (document.activeElement?.classList.contains('draft') && token > 1 && app.querySelector('.capture')) {
@@ -1143,6 +1575,16 @@ window.addEventListener('hashchange', () => {
 
 render();
 resumePending();
+
+// Accounts: find out whether we're signed in, then keep notes in sync. When
+// another device's changes arrive, redraw, unless the user is typing in a form.
+sync.onAccountChange(() => location.hash.startsWith('#/settings') && !document.activeElement?.matches('input, textarea') && render());
+sync.onSynced(() => {
+  const el = document.activeElement;
+  if (el?.matches('input, textarea') && !el.classList.contains('draft')) return;
+  render();
+});
+sync.loadAccount().then(() => sync.startAutoSync());
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

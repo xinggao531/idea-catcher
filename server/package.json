@@ -1,0 +1,11 @@
+{
+  "name": "idea-catcher-server",
+  "private": true,
+  "type": "module",
+  "description": "Accounts and cloud sync for Idea Catcher. No dependencies: Node's built-in http and sqlite.",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/index.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  }
+}
