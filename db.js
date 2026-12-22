@@ -1,5 +1,9 @@
 // Local storage for Idea Catcher. Everything lives in IndexedDB on the phone:
 // projects, notes and screenshots (stored as Blobs so they stay full quality).
+//
+// Every local write stamps `updatedAt` and marks the record `_dirty` so the
+// sync code (sync.js) knows what to upload. Deletes keep a small "tombstone"
+// ({id, deleted: true}) so the delete can reach other devices; reads hide them.
 
 const DB_NAME = 'idea-catcher';
 const DB_VERSION = 1;
@@ -41,29 +45,67 @@ async function tx(store, mode = 'readonly') {
 export const uid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
+const live = (r) => r && !r.deleted;
+
+const listeners = new Set();
+/** Called after every local change (not for changes applied from sync). */
+export const onChange = (fn) => listeners.add(fn);
+const changed = (store) => listeners.forEach((fn) => fn(store));
+
 export async function getAll(store) {
-  return wrap((await tx(store)).getAll());
+  return (await wrap((await tx(store)).getAll())).filter(live);
 }
 
 export async function get(store, id) {
-  return wrap((await tx(store)).get(id));
+  const r = await wrap((await tx(store)).get(id));
+  return live(r) ? r : undefined;
 }
 
 export async function put(store, value) {
+  value.updatedAt = Math.max(Date.now(), (value.updatedAt || 0) + 1);
+  value._dirty = 1;
   await wrap((await tx(store, 'readwrite')).put(value));
+  changed(store);
   return value;
 }
 
 export async function remove(store, id) {
-  return wrap((await tx(store, 'readwrite')).delete(id));
+  const existing = await wrap((await tx(store)).get(id));
+  if (!existing) return;
+  await put(store, { id, projectId: existing.projectId, deleted: true, updatedAt: existing.updatedAt });
 }
 
 export async function byProject(store, projectId) {
-  return wrap((await tx(store)).index('projectId').getAll(projectId));
+  return (await wrap((await tx(store)).index('projectId').getAll(projectId))).filter(live);
 }
 
 export async function clearAll() {
   for (const s of STORES) await wrap((await tx(s, 'readwrite')).clear());
+  changed();
+}
+
+// ---------- for sync.js ----------
+
+/** Records changed on this device that haven't been uploaded yet (tombstones included). */
+export async function dirty(store) {
+  return (await wrap((await tx(store)).getAll())).filter((r) => r._dirty || r.updatedAt == null);
+}
+
+/** Raw read, tombstones included. */
+export async function getRaw(store, id) {
+  return wrap((await tx(store)).get(id));
+}
+
+/** Store a record exactly as given (from the server, or to clear `_dirty`). */
+export async function putRaw(store, value) {
+  return wrap((await tx(store, 'readwrite')).put(value));
+}
+
+/** Count of real (non-deleted) records, for "upload N notes" messages. */
+export async function countLive() {
+  let n = 0;
+  for (const s of STORES) n += (await getAll(s)).length;
+  return n;
 }
 
 // ---------- Backup ----------
@@ -83,10 +125,10 @@ export async function exportAll() {
     app: 'idea-catcher',
     version: 1,
     exportedAt: new Date().toISOString(),
-    projects: await getAll('projects'),
-    notes: await getAll('notes'),
+    projects: (await getAll('projects')).map(({ _dirty, ...r }) => r),
+    notes: (await getAll('notes')).map(({ _dirty, ...r }) => r),
     images: await Promise.all(
-      images.map(async ({ blob, ...rest }) => ({ ...rest, dataURL: await blobToDataURL(blob) }))
+      images.map(async ({ blob, _dirty, ...rest }) => ({ ...rest, dataURL: blob ? await blobToDataURL(blob) : null }))
     ),
   };
 }
@@ -96,6 +138,7 @@ export async function importAll(data) {
   for (const p of data.projects || []) await put('projects', p);
   for (const n of data.notes || []) await put('notes', n);
   for (const { dataURL, ...rest } of data.images || []) {
+    if (!dataURL) continue;
     const blob = await (await fetch(dataURL)).blob();
     await put('images', { ...rest, blob });
   }
