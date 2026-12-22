@@ -4,15 +4,14 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 
 ## Status (December 2026)
 
-- `main` has the first version: capture, projects, notes, board, search, delete, backup/restore, Claude-only sorting. It is served guest-only from GitHub Pages at https://xinggao531.github.io/idea-catcher/.
-- **PR #1** (`claude/peaceful-knuth-9vnnau`): lets the user pick Claude, ChatGPT or Gemini and the model. Open.
-- **PR #2** (`claude/accounts-sync`): email/password accounts, "Idea Catcher cloud" sync, the server in `server/`, privacy and terms pages, Dockerfile, `fly.toml` and a GitHub Action that tests and deploys to Fly.io. Built on top of #1, so merging #2 brings in both; #1 can then be closed. Its test check passes.
-- **Not deployed yet.** Before merging #2 the user needs to add the repo secret `FLY_API_TOKEN` (a Fly organization token). The first deploy creates the Fly app `idea-catcher-xinggao` and a 1 GB disk; if that name is taken, change `app` and `APP_URL` in `fly.toml`. The user has created a Fly account linked to GitHub.
+- `main` has everything: capture, projects, notes, board, search, backup/restore, a choice of Claude, ChatGPT or Gemini, and accounts with cloud sync (PR #2, merged 22 December 2026, which includes PR #1). GitHub Pages still serves a guest-only copy at https://xinggao531.github.io/idea-catcher/.
+- **Fly app:** `idea-journal` (region `iad`), at https://idea-journal.fly.dev. The user created it from Fly's website, which deployed the older static version with no disk. The accounts version has not been deployed there yet; the GitHub Action does that and creates the 1 GB disk. It needs the repo secret `FLY_API_TOKEN`.
+- Don't merge the `flyio-new-files` branch: Fly generated it, and its Dockerfile and `fly.toml` serve only the static files, without the accounts server.
 - **Optional:** the Fly secret `RESEND_API_KEY` enables confirm-email and reset-password emails. Without a verified domain Resend can only send to the account owner's own address. There is no custom domain; the app uses `*.fly.dev`.
 
 ## Next up
 
-1. Help the user merge #2 and get the first Fly deploy working; fix whatever the deploy step reports.
+1. Get the first Fly deploy of the accounts version working; fix whatever the deploy step reports.
 2. Add the other storage choices for signed-in users, which the user asked for ("both, user picks"): **Google Drive**, **bring-your-own Supabase**, then **Notion**. Notion can't be called from a browser (CORS, and OAuth needs a client secret), so it goes through the server as a relay that doesn't store notes. Settings already shows them as "coming next".
 3. Ideas discussed but not requested yet: Sign in with Google, an iPhone Shortcut that opens straight into recording, a native SwiftUI app (needs the user's MacBook with Xcode).
 
@@ -36,7 +35,7 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 - Write user-facing text in plain, friendly language. The user is not a developer: explain setup steps click by click and avoid jargon in chat.
 - Never commit secrets. AI keys stay on the user's device (localStorage) and must never be sent to the Idea Catcher server.
 - Don't put model IDs in commit messages or PR text.
-- Work on a branch and open a PR; once PR #2 is merged, every push to `main` deploys to Fly.
+- Work on a branch and open a PR; every push to `main` deploys to Fly.
 
 ## How it works
 

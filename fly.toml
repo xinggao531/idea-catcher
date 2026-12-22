@@ -1,11 +1,11 @@
 # Fly.io config. If the app name is already taken on Fly, change it here and
 # in APP_URL below (both must match).
-app = "idea-catcher-xinggao"
-primary_region = "sjc"
+app = "idea-journal"
+primary_region = "iad"
 
 [env]
   NODE_ENV = "production"
-  APP_URL = "https://idea-catcher-xinggao.fly.dev"
+  APP_URL = "https://idea-journal.fly.dev"
 
 # The SQLite database lives on this disk, so it survives deploys and restarts.
 [mounts]

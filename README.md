@@ -2,7 +2,7 @@
 
 A voice notebook for iPhone. Tap the mic, say what's on your mind while walking the dog, and it's saved with a timestamp, cleaned up and filed into the right project. Screenshots get pinned to a per-project whiteboard.
 
-**Open on your iPhone:** https://idea-catcher-xinggao.fly.dev (with accounts, once deployed; see below) or the guest-only copy at https://xinggao531.github.io/idea-catcher/, then Safari › Share › **Add to Home Screen**. It opens full screen from its icon, like an app.
+**Open on your iPhone:** https://idea-journal.fly.dev (with accounts, once deployed; see below) or the guest-only copy at https://xinggao531.github.io/idea-catcher/, then Safari › Share › **Add to Home Screen**. It opens full screen from its icon, like an app.
 
 ## What it does
 
@@ -79,10 +79,10 @@ Every push to `main` runs the tests and deploys (`.github/workflows/deploy.yml`)
 
 1. In the Fly.io dashboard, add a payment card if asked, then create an **organization token** (Tokens page, or `fly tokens create org` on a computer with flyctl).
 2. In this GitHub repo: Settings › Secrets and variables › Actions › **New repository secret**, name `FLY_API_TOKEN`, paste the token.
-3. Merge to `main`. The first deploy creates the app `idea-catcher-xinggao` and a 1 GB disk for the database. If that name is taken, change `app` and `APP_URL` in `fly.toml`.
+3. Merge to `main`. The first deploy creates the app `idea-journal` if it doesn't exist yet, and a 1 GB disk for the database. If that name is taken, change `app` and `APP_URL` in `fly.toml`.
 4. Optional, for account emails: create a free [Resend](https://resend.com) account and API key, then in Fly add a secret `RESEND_API_KEY`. Until you verify a domain with Resend, it can only send to your own email address. With a domain, also set `EMAIL_FROM`, for example `Idea Catcher <hello@yourdomain.com>`.
 
-The app is then at https://idea-catcher-xinggao.fly.dev. The GitHub Pages copy keeps working as guest-only.
+The app is then at https://idea-journal.fly.dev. The GitHub Pages copy keeps working as guest-only.
 
 ## Limits
 
