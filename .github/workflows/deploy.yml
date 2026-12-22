@@ -43,6 +43,8 @@ jobs:
           REGION=$(sed -n 's/^primary_region = "\(.*\)"/\1/p' fly.toml)
           flyctl status --app "$APP" >/dev/null 2>&1 || flyctl apps create "$APP"
           if [ "$(flyctl volumes list --app "$APP" --json | jq length)" = "0" ]; then
+            # The app may already have several disk-less machines (Fly's website starts two). Keep one, since there is one disk.
+            flyctl scale count 1 --app "$APP" --yes || true
             flyctl volumes create data --size 1 --region "$REGION" --app "$APP" --yes
           fi
       # One machine only: SQLite lives on a single disk.
