@@ -1,5 +1,5 @@
-// Idea Catcher server: serves the web app and a small JSON API for accounts
-// and "Idea Catcher cloud" sync. Plain node:http, no framework.
+// Train of Thought server: serves the web app and a small JSON API for accounts
+// and "Train of Thought cloud" sync. Plain node:http, no framework.
 
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
@@ -115,13 +115,13 @@ async function sendVerification(user) {
   const link = `${APP_URL}/#/verify/${token}`;
   return sendEmail({
     to: user.email,
-    subject: 'Confirm your email for Idea Catcher',
+    subject: 'Confirm your email for Train of Thought',
     ...linkEmail({
       heading: 'Confirm your email',
-      body: 'Tap the button to confirm this email address for your Idea Catcher account. The link works for 48 hours.',
+      body: 'Tap the button to confirm this email address for your Train of Thought account. The link works for 48 hours.',
       link,
       button: 'Confirm email',
-      footer: "If you didn't create an Idea Catcher account, you can ignore this email.",
+      footer: "If you didn't create a Train of Thought account, you can ignore this email.",
     }),
   });
 }
@@ -208,7 +208,7 @@ const routes = {
       const token = auth.createEmailToken(db, user.id, 'reset', 3600e3);
       await sendEmail({
         to: user.email,
-        subject: 'Reset your Idea Catcher password',
+        subject: 'Reset your Train of Thought password',
         ...linkEmail({
           heading: 'Reset your password',
           body: 'Tap the button to choose a new password. The link works for 1 hour.',
@@ -293,7 +293,7 @@ const routes = {
         out.images.push({ ...data, dataURL: b ? `data:${b.mime};base64,${Buffer.from(b.bytes).toString('base64')}` : null });
       } else out[r.store].push(data);
     }
-    res.setHeader('Content-Disposition', `attachment; filename="idea-catcher-account-${new Date().toISOString().slice(0, 10)}.json"`);
+    res.setHeader('Content-Disposition', `attachment; filename="train-of-thought-account-${new Date().toISOString().slice(0, 10)}.json"`);
     return out;
   },
 
@@ -440,7 +440,7 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, () => console.log(`Idea Catcher listening on :${PORT} (db ${DB_PATH})`));
+server.listen(PORT, () => console.log(`Train of Thought listening on :${PORT} (db ${DB_PATH})`));
 
 // Remove expired sessions and email links once an hour.
 setInterval(() => {

@@ -1,4 +1,4 @@
-// Accounts and "Idea Catcher cloud" sync.
+// Accounts and "Train of Thought cloud" sync.
 //
 // Guests: nothing here runs; notes stay in this browser.
 // Signed in with cloud storage: local changes upload a couple of seconds after

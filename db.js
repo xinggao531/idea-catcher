@@ -1,4 +1,4 @@
-// Local storage for Idea Catcher. Everything lives in IndexedDB on the phone:
+// Local storage for Train of Thought. Everything lives in IndexedDB on the phone:
 // projects, notes and screenshots (stored as Blobs so they stay full quality).
 //
 // Every local write stamps `updatedAt` and marks the record `_dirty` so the
@@ -140,7 +140,7 @@ export async function exportAll() {
 }
 
 export async function importAll(data) {
-  if (!data || data.app !== 'idea-catcher') throw new Error('This is not an Idea Catcher backup file.');
+  if (!data || data.app !== 'idea-catcher') throw new Error('This is not a Train of Thought backup file.');
   for (const p of data.projects || []) await put('projects', p);
   for (const n of data.notes || []) await put('notes', n);
   for (const { dataURL, ...rest } of data.images || []) {
