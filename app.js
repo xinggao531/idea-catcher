@@ -218,6 +218,7 @@ async function capture(text, attachments) {
   const createdAt = Date.now();
   const pending = await db.put('notes', { id: db.uid(), projectId: PENDING, text, raw: text, imageIds: attachments.map((i) => i.id), createdAt });
   for (const i of attachments) await db.put('images', { ...i, projectId: PENDING, createdAt });
+  render();
   filing = filing.then(() => fileNote(pending)).catch((e) => console.error(e));
   return filing;
 }
@@ -452,11 +453,13 @@ function stopListening() {
 
 // ---------- views ----------
 
-function header(title, ...right) {
-  return h('header', { class: 'top' }, h('h1', {}, title), h('div', { class: 'top-actions' }, ...right));
+const accountLink = () => h('a', { class: 'account-link', href: '#/account', 'aria-label': 'Account' }, avatar(sync.getAccount()));
+
+function header(title, back, ...right) {
+  return h('header', { class: 'top' }, h('a', { class: 'icon', href: back, 'aria-label': 'Back' }, '‹'), h('h1', {}, title), h('div', { class: 'top-actions' }, ...right));
 }
 
-// ---------- where notes are saved (main-screen card and per-note labels) ----------
+// ---------- where notes are saved (capture-screen pill, Notes card and per-note labels) ----------
 
 const usesCloud = () => sync.getAccount()?.storage === 'cloud';
 
@@ -481,53 +484,60 @@ function openAuth(mode) {
   );
 }
 
-async function saveStatus() {
+async function savingState() {
   const account = sync.getAccount();
-  const card = (icon, title, detail, { warn, action } = {}) =>
-    h(
-      'section',
-      { class: `save-status ${warn ? 'warn' : ''}`, 'aria-label': 'Account and saving' },
-      h('span', { class: 'save-icon', 'aria-hidden': 'true' }, icon),
-      h('div', { class: 'save-text' }, h('strong', {}, title), h('span', { class: 'muted small' }, detail)),
-      action
-    );
-
   if (!account) {
     // Until the server answers (or when there isn't one), don't offer a sign-up that can't work.
     const canSignUp = sync.isServerAvailable() === true;
-    return card('📱', canSignUp ? 'Not signed in' : 'Saved on this device', 'Notes are saved on this device only.', {
-      action:
-        canSignUp &&
-        h(
-          'div',
-          { class: 'save-actions' },
-          h('button', { class: 'primary', onclick: () => openAuth('signup') }, 'Sign up free'),
-          h('button', { class: 'secondary', onclick: () => openAuth('signin') }, 'Sign in')
-        ),
-    });
+    return { icon: '📱', short: 'On this device', title: canSignUp ? 'Not signed in' : 'Saved on this device', detail: 'Notes are saved on this device only.', canSignUp };
   }
-
-  const manage = h('a', { class: 'link', href: '#/account' }, 'Account');
   const title = 'Signed in';
-  if (account.storage !== 'cloud') return card('📱', title, 'Notes are saved on this device only.', { action: manage });
+  if (account.storage !== 'cloud') return { icon: '📱', short: 'On this device', title, detail: 'Notes are saved on this device only.' };
 
   const waiting = (await Promise.all(['projects', 'notes', 'images'].map((store) => db.dirty(store)))).flat().filter((r) => !sync.isLocalOnly(r)).length;
   const changes = `${waiting} change${waiting === 1 ? '' : 's'}`;
   const st = sync.syncState;
-  if (!navigator.onLine) return card('📴', title, waiting ? `Offline. ${changes} will upload when you reconnect.` : 'Offline. New notes will upload when you reconnect.', { warn: true, action: manage });
-  if (st.error) return card('⚠️', title, `Couldn't reach your account. Notes are safe on this device and will retry${waiting ? ` (${changes} waiting)` : ''}.`, { warn: true, action: manage });
-  if (waiting) return card('☁️', title, `Saving ${changes} to your account…`, { action: manage });
-  return card('☁️', title, `Notes are saved to your account${st.lastSync ? ` · synced ${ago(st.lastSync)}` : ''}`, { action: manage });
+  if (!navigator.onLine) return { icon: '📴', short: 'Offline', title, detail: waiting ? `Offline. ${changes} will upload when you reconnect.` : 'Offline. New notes will upload when you reconnect.', warn: true };
+  if (st.error) return { icon: '⚠️', short: 'Not synced yet', title, detail: `Couldn't reach your account. Notes are safe on this device and will retry${waiting ? ` (${changes} waiting)` : ''}.`, warn: true };
+  if (waiting) return { icon: '☁️', short: 'Saving…', title, detail: `Saving ${changes} to your account…` };
+  return { icon: '☁️', short: 'In your account', title, detail: `Notes are saved to your account${st.lastSync ? ` · synced ${ago(st.lastSync)}` : ''}` };
 }
 
-// Updates the card and labels in place, so nothing the user is typing is disturbed.
+function saveCard({ icon, title, detail, warn, canSignUp }) {
+  return h(
+    'section',
+    { class: `save-status ${warn ? 'warn' : ''}`, 'aria-label': 'Account and saving' },
+    h('span', { class: 'save-icon', 'aria-hidden': 'true' }, icon),
+    h('div', { class: 'save-text' }, h('strong', {}, title), h('span', { class: 'muted small' }, detail)),
+    canSignUp &&
+      h(
+        'div',
+        { class: 'save-actions' },
+        h('button', { class: 'primary', onclick: () => openAuth('signup') }, 'Sign up free'),
+        h('button', { class: 'secondary', onclick: () => openAuth('signin') }, 'Sign in')
+      )
+  );
+}
+
+function savePill({ icon, short, detail, canSignUp }) {
+  return h(
+    'button',
+    { class: 'save-pill', type: 'button', title: detail, onclick: () => (canSignUp ? openAuth('signup') : (location.hash = '#/account')) },
+    h('span', { 'aria-hidden': 'true' }, icon),
+    h('span', {}, short),
+    canSignUp && h('strong', {}, 'Sign up')
+  );
+}
+
+// Updates the card, pill and labels in place, so nothing the user is typing is disturbed.
 let statusRun = 0;
 async function refreshSaveStatus() {
   const mine = ++statusRun;
   const labels = [...app.querySelectorAll('[data-note]')];
-  const [fresh, notes] = await Promise.all([saveStatus(), Promise.all(labels.map((el) => db.get('notes', el.dataset.note)))]);
+  const [state, notes] = await Promise.all([savingState(), Promise.all(labels.map((el) => db.get('notes', el.dataset.note)))]);
   if (mine !== statusRun) return;
-  app.querySelector('.save-status')?.replaceWith(fresh);
+  app.querySelector('.save-status')?.replaceWith(saveCard(state));
+  app.querySelector('.save-pill')?.replaceWith(savePill(state));
   labels.forEach((el, i) => notes[i] && el.replaceWith(savedLabel(notes[i])));
 }
 
@@ -624,6 +634,7 @@ async function showDrafts(box = app.querySelector('.draft-tiles')) {
       )
     )
   );
+  updateSaveButton();
 }
 
 async function editDrawing(image) {
@@ -686,41 +697,66 @@ function plusMenu() {
   return wrap;
 }
 
-/** One line to start with, then as tall as the text (the stylesheet caps it). */
-function growDraft(textarea = app.querySelector('.draft')) {
-  if (!textarea) return;
-  textarea.style.height = 'auto';
-  textarea.style.height = `${textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight}px`;
+// Save is offered as soon as there is something to save; while recording, the
+// record button does it.
+function updateSaveButton() {
+  const screen = app.querySelector('.capture');
+  if (!screen) return;
+  const something = screen.querySelector('.draft').value.trim() || screen.querySelector('.draft-tile');
+  screen.querySelector('.save-note').hidden = rec.on || !something;
+}
+
+/** Like the camera's photo thumbnail: the latest note, and the way to all of them. */
+async function notesThumb() {
+  const notes = await db.getAll('notes');
+  const latest = notes.reduce((a, b) => (a && a.createdAt >= b.createdAt ? a : b), null);
+  const picture = latest && (await attachmentsOf(latest)).find((i) => i.blob && !i.file);
+  const inside = picture ? h('img', { src: imgURL(picture), alt: '' }) : latest ? h('span', { class: 'thumb-text' }, (latest.title || latest.text || 'Note').slice(0, 40)) : h('span', { class: 'thumb-empty' }, '🗒️');
+  return h('a', { class: `notes-thumb ${notes.some((n) => n.projectId === PENDING) ? 'sorting' : ''}`, href: '#/notes', 'aria-label': 'Notes', 'data-latest': latest?.id || '' }, inside);
+}
+
+// Keeps the open capture screen current without touching what's being written or said.
+async function refreshCapture() {
+  const [fresh] = await Promise.all([notesThumb(), showDrafts(), refreshSaveStatus()]);
+  const old = app.querySelector('.notes-thumb');
+  if (!old) return;
+  if (fresh.dataset.latest !== old.dataset.latest) fresh.classList.add('pop');
+  old.replaceWith(fresh);
+}
+
+// The iPhone keyboard covers the page instead of shrinking it, so fit the
+// screen into what is left and keep the controls above the keyboard.
+function fitCapture() {
+  const screen = app.querySelector('.capture');
+  const view = window.visualViewport;
+  if (!screen || !view) return;
+  const typing = document.activeElement?.classList.contains('draft') && window.innerHeight - view.height > 120;
+  screen.classList.toggle('typing', typing);
+  screen.style.height = typing ? `${view.height}px` : '';
+  screen.style.transform = typing ? `translateY(${view.offsetTop}px)` : '';
 }
 
 let saving = false; // a double tap must not save twice
 
+/** Laid out like the iPhone camera: canvas for the viewfinder, record for the shutter. */
 async function captureView() {
-  const { projects, notes, images } = await loadAll();
-  const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
-  const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
-  const pendingCount = notes.filter((n) => n.projectId === PENDING).length;
-  const recent = notes
-    .filter((n) => n.projectId !== PENDING)
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .slice(0, 15);
-
+  const placeholder = SR ? 'Tap the red button and talk, or tap here to type.' : 'Tap here to type, or use the 🎤 on your keyboard to dictate.';
   const textarea = h('textarea', {
     class: 'draft',
     'aria-label': 'Note',
-    placeholder: SR ? 'Talk, or type here…' : 'Type, or use the keyboard 🎤…',
-    rows: 1,
+    placeholder,
     value: localStorage.getItem('ic.draft') || '',
     oninput: () => {
       localStorage.setItem('ic.draft', textarea.value);
-      growDraft(textarea);
+      updateSaveButton();
     },
+    onfocus: fitCapture,
+    onblur: fitCapture,
   });
-
-  const status = h('p', { class: 'mic-status' }, rec.on ? 'Listening… tap to stop and save' : 'Tap to talk');
-  const mic = h('button', { class: `mic ${rec.on ? 'on' : ''}`, 'aria-label': 'Record a note' }, h('span', { class: 'mic-icon' }, '🎙️'));
   const draftTiles = h('div', { class: 'tiles draft-tiles' });
-  await showDrafts(draftTiles);
+  const mic = h('button', { class: 'shutter', type: 'button', 'aria-label': 'Record a note' }, h('span', {}));
+  const timer = h('span', { class: 'rec-time', role: 'timer', hidden: true });
+  const hint = h('span', { class: 'rec-hint', role: 'status' });
 
   const save = async () => {
     if (saving) return;
@@ -732,8 +768,8 @@ async function captureView() {
       if (!text && !attachments.length) return toast('Nothing to save yet.');
       textarea.value = '';
       localStorage.removeItem('ic.draft');
-      growDraft(textarea);
       draftTiles.replaceChildren();
+      updateSaveButton();
       toast(hasKey() ? 'Saved — sorting it out…' : 'Saved');
       filed = capture(text, attachments);
     } finally {
@@ -742,12 +778,27 @@ async function captureView() {
     await filed;
   };
 
+  let ticking;
   const setListeningUI = (on) => {
     mic.classList.toggle('on', on);
-    status.textContent = on ? 'Listening… tap to stop and save' : 'Tap to talk';
+    mic.setAttribute('aria-label', on ? 'Stop and save' : 'Record a note');
+    textarea.placeholder = on ? 'Listening…' : placeholder;
+    hint.textContent = on ? 'Listening… tap ■ when you’re done' : '';
+    timer.hidden = !on;
+    clearInterval(ticking);
+    updateSaveButton();
+    if (!on) return;
+    const start = Date.now();
+    const tick = () => {
+      if (!rec.on) return clearInterval(ticking);
+      const s = Math.floor((Date.now() - start) / 1000);
+      timer.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    };
+    tick();
+    ticking = setInterval(tick, 1000);
   };
 
-  mic.addEventListener('click', async () => {
+  mic.addEventListener('click', () => {
     if (rec.on) {
       stopListening();
       setListeningUI(false);
@@ -758,10 +809,11 @@ async function captureView() {
     } else if (startListening(textarea, (t, stopped) => {
       textarea.value = t;
       localStorage.setItem('ic.draft', t);
-      growDraft(textarea);
       textarea.scrollTop = textarea.scrollHeight;
       if (stopped) setListeningUI(false);
+      else updateSaveButton();
     })) {
+      textarea.blur(); // puts the keyboard away
       setListeningUI(true);
       navigator.vibrate?.(20);
     }
@@ -769,23 +821,14 @@ async function captureView() {
 
   return h(
     'main',
-    { class: 'view capture' },
-    header('Idea Catcher', h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍')),
-    await saveStatus(),
-    h('section', { class: 'recorder' }, mic, status),
-    textarea,
-    draftTiles,
-    h('div', { class: 'row capture-actions' }, plusMenu(), h('button', { class: 'primary', onclick: save }, 'Save note')),
-    !hasKey() && h('a', { class: 'banner', href: '#/account' }, 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
-    pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
-    h('h2', { class: 'section-title' }, 'Recent'),
-    recent.length
-      ? h('div', { class: 'notes' }, recent.map((n) => noteCard(n, byId, imagesById)))
-      : h('p', { class: 'muted center empty' }, 'Your notes will show up here, with the time you said them.')
+    { class: 'capture' },
+    h('div', { class: 'cam-top' }, savePill(await savingState()), timer, accountLink()),
+    h('section', { class: 'canvas', 'aria-label': 'New note' }, textarea, draftTiles, h('div', { class: 'cam-strip' }, hint, h('button', { class: 'save-note', type: 'button', hidden: true, onclick: save }, 'Save note'))),
+    h('div', { class: 'cam-bar' }, await notesThumb(), mic, plusMenu())
   );
 }
 
-// The Notes tab: every note, newest first, or grouped into projects.
+// The Notes screen: every note, newest first, or grouped into projects.
 const notesTabs = (tab) =>
   h(
     'div',
@@ -798,12 +841,16 @@ async function notesView() {
   const { projects, notes, images } = await loadAll();
   const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
   const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
+  const pendingCount = notes.filter((n) => n.projectId === PENDING).length;
   const all = notes.filter((n) => n.projectId !== PENDING).sort((a, b) => b.createdAt - a.createdAt);
   return h(
     'main',
     { class: 'view' },
-    header('Notes', h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍')),
+    header('Notes', '#/', h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍'), accountLink()),
     notesTabs('notes'),
+    saveCard(await savingState()),
+    !hasKey() && h('a', { class: 'banner', href: '#/account' }, 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
+    pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
     all.length ? h('div', { class: 'notes' }, all.slice(0, notesShown).map((n) => noteCard(n, byId, imagesById))) : h('p', { class: 'muted center empty' }, 'Your notes will show up here, with the time you said them.'),
     all.length > notesShown &&
       h('p', { class: 'center' }, h('button', { class: 'link', onclick: () => {
@@ -858,6 +905,7 @@ async function projectsView() {
     { class: 'view' },
     header(
       'Notes',
+      '#/',
       h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍'),
       h(
         'button',
@@ -873,7 +921,8 @@ async function projectsView() {
           },
         },
         '＋'
-      )
+      ),
+      accountLink()
     ),
     notesTabs('projects'),
     projects.length ? sections : h('p', { class: 'muted center empty' }, 'Projects appear here as you talk. Try: “For the living room, a sage green accent wall with a walnut shelf.”')
@@ -882,7 +931,7 @@ async function projectsView() {
 
 async function projectView(id, tab = 'notes') {
   const project = await db.get('projects', id);
-  if (!project) return h('main', { class: 'view' }, header('Not found'), h('p', {}, h('a', { href: '#/projects' }, 'Back to projects')));
+  if (!project) return h('main', { class: 'view' }, header('Not found', '#/projects'), h('p', {}, h('a', { href: '#/projects' }, 'Back to projects')));
   const [notes, images, allProjects] = await Promise.all([db.byProject('notes', id), db.byProject('images', id), db.getAll('projects')]);
   const byId = Object.fromEntries(allProjects.map((p) => [p.id, p]));
   const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
@@ -1246,7 +1295,7 @@ async function searchView() {
   const input = h('input', { type: 'search', class: 'search', placeholder: 'wedding flowers, sage green, game boss…', value: lastQuery, oninput: (e) => run(e.target.value) });
   run(lastQuery);
   setTimeout(() => input.focus(), 50);
-  return h('main', { class: 'view' }, header('Search'), input, results);
+  return h('main', { class: 'view' }, header('Search', '#/notes', accountLink()), input, results);
 }
 
 // ---------- settings (shown on the Account screen) ----------
@@ -1365,7 +1414,7 @@ async function accountView() {
   return h(
     'main',
     { class: 'view settings' },
-    header('Account'),
+    header('Account', accountBack),
     accountSection(),
     h('h2', { class: 'section-title' }, 'Settings'),
     aiSection(keywordCount),
@@ -1811,7 +1860,7 @@ async function verifyView(token) {
       location.hash = '#/account';
     })
     .catch((e) => (msg.textContent = e.message));
-  return h('main', { class: 'view' }, header('Confirm email'), msg, h('a', { class: 'link', href: '#/account' }, 'Go to Account'));
+  return h('main', { class: 'view' }, header('Confirm email', '#/'), msg, h('a', { class: 'link', href: '#/account' }, 'Go to Account'));
 }
 
 function resetView(token) {
@@ -1821,7 +1870,7 @@ function resetView(token) {
   return h(
     'main',
     { class: 'view' },
-    header('New password'),
+    header('New password', '#/'),
     h(
       'form',
       {
@@ -1849,59 +1898,52 @@ function resetView(token) {
 
 // ---------- router ----------
 
-function nav(active) {
-  const item = (href, icon, label, key) => h('a', { href, class: `nav-item ${active === key ? 'active' : ''}` }, h('span', { class: 'nav-icon' }, icon), h('span', {}, label));
-  return h('nav', { class: 'tabbar' }, item('#/account', avatar(sync.getAccount()), 'Account', 'account'), item('#/', '🎙️', 'Capture', 'capture'), item('#/notes', '🗒️', 'Notes', 'notes'));
-}
+let accountBack = '#/'; // Account opens from several screens; go back to the right one
 
 let renderToken = 0;
 async function render({ keepScroll = false } = {}) {
   const token = ++renderToken;
   const [, route, id, tab] = (location.hash || '#/').split('/');
   let view;
-  let active = 'capture';
   if (route === 'notes') {
     view = await notesView();
-    active = 'notes';
   } else if (route === 'projects') {
     view = await projectsView();
-    active = 'notes';
   } else if (route === 'project' && id) {
     view = await projectView(id, tab || 'notes');
-    active = 'notes';
   } else if (route === 'search') {
     view = await searchView();
-    active = 'notes';
   } else if (route === 'account' || route === 'settings') {
     // '#/settings' is the screen's old address; links to it still work.
     view = await accountView();
-    active = 'account';
   } else if (route === 'verify' && id) {
     view = await verifyView(id);
-    active = 'account';
   } else if (route === 'reset' && id) {
     view = resetView(id);
-    active = 'account';
   } else {
-    // Re-rendering the capture screen while typing would steal focus.
-    if (document.activeElement?.classList.contains('draft') && token > 1 && app.querySelector('.capture')) {
-      const fresh = await captureView();
-      const oldNotes = app.querySelector('.capture .notes, .capture .empty');
-      const newNotes = fresh.querySelector('.notes, .empty');
-      if (oldNotes && newNotes) oldNotes.replaceWith(newNotes);
-      return;
-    }
+    // Rebuilding the screen would interrupt typing or recording.
+    if (app.querySelector('.capture')) return refreshCapture();
     view = await captureView();
   }
   if (token !== renderToken) return;
   const scroll = keepScroll || route === 'project' ? window.scrollY : 0;
-  app.replaceChildren(view, nav(active));
-  growDraft();
+  const capturing = view.classList.contains('capture');
+  document.body.classList.toggle('camera', capturing);
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = capturing ? '#000000' : meta.media.includes('dark') ? '#16141a' : '#f7f3ec';
+  const newNote = ['notes', 'projects', 'project', 'search'].includes(route) && h('a', { class: 'new-note', href: '#/', 'aria-label': 'New note' }, h('span', {}));
+  app.replaceChildren(...[view, newNote].filter(Boolean));
+  // The account may have loaded while this screen was being built.
+  app.querySelector('.account-link .avatar')?.replaceWith(avatar(sync.getAccount()));
+  refreshSaveStatus();
+  if (capturing) showDrafts();
   window.scrollTo(0, scroll);
 }
 
-window.addEventListener('resize', () => growDraft());
-window.addEventListener('hashchange', () => {
+window.visualViewport?.addEventListener('resize', fitCapture);
+window.visualViewport?.addEventListener('scroll', fitCapture);
+window.addEventListener('hashchange', (e) => {
+  const from = new URL(e.oldURL).hash;
+  if (/^#\/account/.test(location.hash)) accountBack = /^#\/(notes|project|search)/.test(from) ? from : '#/';
   if (rec.on) stopListening();
   render();
 });
@@ -1912,7 +1954,7 @@ resumePending();
 // Accounts: find out whether we're signed in, then keep notes in sync. When
 // another device's changes arrive, redraw, unless the user is typing in a form.
 sync.onAccountChange((account) => {
-  app.querySelector('.tabbar .avatar')?.replaceWith(avatar(account));
+  app.querySelector('.account-link .avatar')?.replaceWith(avatar(account));
   if (/^#\/(account|settings)/.test(location.hash)) {
     if (!document.activeElement?.matches('input, textarea')) render();
   } else refreshSaveStatus();
