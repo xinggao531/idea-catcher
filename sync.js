@@ -20,6 +20,10 @@ export const isServerAvailable = () => serverAvailable;
 export const onAccountChange = (fn) => listeners.add(fn);
 const notify = () => listeners.forEach((fn) => fn(account));
 
+const stateListeners = new Set();
+/** Called after every sync attempt, so the screen can show what is saved where. */
+export const onSyncState = (fn) => stateListeners.add(fn);
+
 export const syncState = { syncing: false, lastSync: Number(localStorage.getItem('ic.sync.last')) || 0, error: '' };
 
 // ---------- API ----------
@@ -211,6 +215,7 @@ export async function syncNow({ throwOnError = false } = {}) {
     } finally {
       syncState.syncing = false;
       running = null;
+      stateListeners.forEach((fn) => fn(syncState));
     }
   })();
   return running;
