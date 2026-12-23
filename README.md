@@ -50,7 +50,7 @@ For ChatGPT and Gemini you can also type a model ID. Every provider gets the sam
 | --- | --- |
 | `index.html`, `styles.css` | Page shell and styles (light and dark mode) |
 | `sketch.js` | The drawing pad |
-| `avatar.js` | The profile photo, or the pixel cats shown when signed out |
+| `avatar.js` | The profile photo, or one of nine little trains (`icons/train-*.png`) |
 | `train.js` | The logo, and the pixel train on the Thoughts screen |
 | `app.js` | Screens: capture, projects, project notes and board, search, account and settings |
 | `ai.js` | Categories, the Claude / ChatGPT / Gemini calls that sort notes, and the offline keyword sorter |

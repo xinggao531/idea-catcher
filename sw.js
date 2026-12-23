@@ -2,7 +2,7 @@
 // with no signal. Notes captured offline are filed by keywords and can be
 // re-sorted with AI later from Account.
 
-const CACHE = 'idea-catcher-v11';
+const CACHE = 'idea-catcher-v12';
 const SHELL = [
   './',
   'index.html',
@@ -21,6 +21,15 @@ const SHELL = [
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
+  'icons/train-1.png',
+  'icons/train-2.png',
+  'icons/train-3.png',
+  'icons/train-4.png',
+  'icons/train-5.png',
+  'icons/train-6.png',
+  'icons/train-7.png',
+  'icons/train-8.png',
+  'icons/train-9.png',
 ];
 
 self.addEventListener('install', (e) => {
