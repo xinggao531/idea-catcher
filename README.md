@@ -13,6 +13,7 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
   - files each idea under an existing project, or starts a new one in the right category,
   - keeps a short running summary on each project.
 - **Camera-style capture.** The main screen is laid out like the iPhone camera: a blank canvas to talk or type on, a red record button, your latest note at the bottom left (tap it for all notes) and your account at the top right.
+- **Take your time.** Stopping a recording doesn't save it. Record again, type or attach more, then tap *Save note*. Tap any saved note to edit it on the same screen.
 - **Attachments.** Tap **＋** on the capture screen to upload files (pictures, PDFs and so on, up to 8 MB each) or draw. They stay with the note and also appear on the project's **Board**, a whiteboard where notes, pictures and files are cards you drag around. The AI looks at pictures and drawings to decide where the note belongs. You can also add files and drawings from inside a project.
 - **Categories.** Project ideas: interior design, vibe-coding games, websites, apps, AI videos, singing recordings, photography, other. Life projects: wedding planning, reading list, travel, health, home & errands, other. You can change a project's category, rename it or create one by hand.
 - **Draw.** A simple drawing pad with a pencil, squares, rectangles, circles, lines, arrows and text, for sketches and wireframes. Tap a drawing and choose *Edit drawing* to change it later.
