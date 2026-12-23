@@ -265,7 +265,8 @@ const routes = {
   'POST /api/account/photo': async ({ user, req }) => {
     requireUser(user);
     const { photo } = await readJson(req, 200 * 1024);
-    if (photo !== null && !(typeof photo === 'string' && photo.length <= 150_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(photo))) {
+    // Their own small picture, or the path of one of the app's nine trains.
+    if (photo !== null && !(typeof photo === 'string' && photo.length <= 150_000 && /^(data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}|icons\/train-[1-9]\.png)$/.test(photo))) {
       throw new HttpError(400, "That photo can't be used. Try another one.");
     }
     db.prepare('UPDATE users SET photo = ? WHERE id = ?').run(photo, user.id);
