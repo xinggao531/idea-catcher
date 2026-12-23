@@ -12,10 +12,11 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
   - removes the "um"s and fixes mis-heard words without adding anything,
   - files each idea under an existing project, or starts a new one in the right category,
   - keeps a short running summary on each project.
+- **Camera-style capture.** The main screen is laid out like the iPhone camera: a blank canvas to talk or type on, a red record button, your latest note at the bottom left (tap it for all notes) and your account at the top right.
 - **Attachments.** Tap **＋** on the capture screen to upload files (pictures, PDFs and so on, up to 8 MB each) or draw. They stay with the note and also appear on the project's **Board**, a whiteboard where notes, pictures and files are cards you drag around. The AI looks at pictures and drawings to decide where the note belongs. You can also add files and drawings from inside a project.
 - **Categories.** Project ideas: interior design, vibe-coding games, websites, apps, AI videos, singing recordings, photography, other. Life projects: wedding planning, reading list, travel, health, home & errands, other. You can change a project's category, rename it or create one by hand.
 - **Draw.** A simple drawing pad with a pencil, squares, rectangles, circles, lines, arrows and text, for sketches and wireframes. Tap a drawing and choose *Edit drawing* to change it later.
-- **Find it later.** The **Notes** tab lists every note, or groups them by project. Projects are grouped by category. Search covers every note, tag, project, picture and file name.
+- **Find it later.** The **Notes** screen lists every note, or groups them by project. Projects are grouped by category. Search covers every note, tag, project, picture and file name.
 - **Timestamps and delete.** Every note and image shows when you captured it, and each one can be deleted. So can whole projects, or everything at once from Account. Notes can also be moved to another project.
 - **Shows where notes are saved.** The main screen says whether you're signed in, and every note is marked as on this device, waiting to upload, or in your account.
 - **Works offline.** With no signal or no key, notes are filed by keywords. Use Account › *Re-sort* later to sort them properly.
@@ -23,12 +24,12 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 ## Accounts and where notes are stored
 
 - **Guest (no account):** everything stays in the browser on that device. Use Account › **Export backup** now and then.
-- **With an account** (email and password; sign up from the main screen or the Account tab), pick where notes go:
+- **With an account** (email and password; sign up from the main screen or the Account screen), pick where notes go:
   - **Idea Catcher cloud:** synced across all your devices through the Idea Catcher server. Edits upload a couple of seconds after you make them; other devices pick them up when the app opens or every minute while it's open. If the same note is edited on two devices, the latest edit wins.
   - **This device only:** nothing is uploaded.
   - Google Drive, Supabase and Notion are planned next.
 - Notes already on a device are added to the account when you sign in. Signing out uploads anything unsaved, then removes the notes from that device.
-- **Download my data** and **Delete account** are in the Account tab. Deleting removes the account, notes and screenshots from the server immediately.
+- **Download my data** and **Delete account** are on the Account screen. Deleting removes the account, notes and screenshots from the server immediately.
 
 AI keys always stay on the device and are never sent to the Idea Catcher server. See [privacy.html](privacy.html) and [terms.html](terms.html); review them before inviting other people, since they're a plain-language starting point, not legal advice.
 

@@ -1,4 +1,4 @@
-// The round picture on the Account tab: the user's photo (or their initial)
+// The round picture for the account, top right: the user's photo (or their initial)
 // when signed in, and a pixel cat when not. Each cat color has its own look,
 // and one is picked at random every time the app opens.
 
