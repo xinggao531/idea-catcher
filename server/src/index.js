@@ -190,7 +190,7 @@ const routes = {
     limit(`verify:${clientIp(req)}`, 20, 3600e3);
     const { token } = await readJson(req);
     const userId = auth.consumeEmailToken(db, token, 'verify');
-    if (!userId) throw new HttpError(400, 'This link has expired or was already used. Send a new one from Settings.');
+    if (!userId) throw new HttpError(400, 'This link has expired or was already used. Send a new one from your Account page.');
     db.prepare('UPDATE users SET email_verified_at = ? WHERE id = ?').run(Date.now(), userId);
     return { ok: true };
   },

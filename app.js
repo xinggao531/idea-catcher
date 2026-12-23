@@ -366,6 +366,81 @@ function header(title, ...right) {
   return h('header', { class: 'top' }, h('h1', {}, title), h('div', { class: 'top-actions' }, ...right));
 }
 
+// ---------- where notes are saved (main-screen card and per-note labels) ----------
+
+const usesCloud = () => sync.getAccount()?.storage === 'cloud';
+
+function savedLabel(note) {
+  const [text, title] = !usesCloud()
+    ? ['📱 On this device', 'Saved on this device only']
+    : note._dirty || note.updatedAt == null
+      ? ['⏳ Waiting to upload', 'Saved on this device, not in your account yet']
+      : ['☁️ In your account', 'Saved to your account'];
+  return h('span', { class: 'saved-label', 'data-note': note.id, title }, text);
+}
+
+function openAuth(mode) {
+  overlay((close) =>
+    h(
+      'div',
+      { class: 'viewer' },
+      h('h3', {}, 'Keep your notes safe'),
+      h('p', { class: 'muted small' }, 'A free account saves your notes and lets you use them on your other devices. Notes already on this device are added to your account.'),
+      authForm({ mode, onDone: close })
+    )
+  );
+}
+
+async function saveStatus() {
+  const account = sync.getAccount();
+  const card = (icon, title, detail, { warn, action } = {}) =>
+    h(
+      'section',
+      { class: `save-status ${warn ? 'warn' : ''}`, 'aria-label': 'Account and saving' },
+      h('span', { class: 'save-icon', 'aria-hidden': 'true' }, icon),
+      h('div', { class: 'save-text' }, h('strong', {}, title), h('span', { class: 'muted small' }, detail)),
+      action
+    );
+
+  if (!account) {
+    // Until the server answers (or when there isn't one), don't offer a sign-up that can't work.
+    const canSignUp = sync.isServerAvailable() === true;
+    return card('📱', canSignUp ? 'Not signed in' : 'Saved on this device', 'Notes are saved on this device only.', {
+      action:
+        canSignUp &&
+        h(
+          'div',
+          { class: 'save-actions' },
+          h('button', { class: 'primary', onclick: () => openAuth('signup') }, 'Sign up free'),
+          h('button', { class: 'secondary', onclick: () => openAuth('signin') }, 'Sign in')
+        ),
+    });
+  }
+
+  const manage = h('a', { class: 'link', href: '#/account' }, 'Account');
+  const title = 'Signed in';
+  if (account.storage !== 'cloud') return card('📱', title, 'Notes are saved on this device only.', { action: manage });
+
+  const waiting = (await Promise.all(['projects', 'notes', 'images'].map((store) => db.dirty(store)))).flat().filter((r) => r.projectId !== PENDING).length;
+  const changes = `${waiting} change${waiting === 1 ? '' : 's'}`;
+  const st = sync.syncState;
+  if (!navigator.onLine) return card('📴', title, waiting ? `Offline. ${changes} will upload when you reconnect.` : 'Offline. New notes will upload when you reconnect.', { warn: true, action: manage });
+  if (st.error) return card('⚠️', title, `Couldn't reach your account. Notes are safe on this device and will retry${waiting ? ` (${changes} waiting)` : ''}.`, { warn: true, action: manage });
+  if (waiting) return card('☁️', title, `Saving ${changes} to your account…`, { action: manage });
+  return card('☁️', title, `Notes are saved to your account${st.lastSync ? ` · synced ${ago(st.lastSync)}` : ''}`, { action: manage });
+}
+
+// Updates the card and labels in place, so nothing the user is typing is disturbed.
+let statusRun = 0;
+async function refreshSaveStatus() {
+  const mine = ++statusRun;
+  const labels = [...app.querySelectorAll('[data-note]')];
+  const [fresh, notes] = await Promise.all([saveStatus(), Promise.all(labels.map((el) => db.get('notes', el.dataset.note)))]);
+  if (mine !== statusRun) return;
+  app.querySelector('.save-status')?.replaceWith(fresh);
+  labels.forEach((el, i) => notes[i] && el.replaceWith(savedLabel(notes[i])));
+}
+
 function noteCard(note, projectsById, { showProject = true } = {}) {
   const project = projectsById[note.projectId];
   const cat = project && categoryById(project.category);
@@ -400,6 +475,7 @@ function noteCard(note, projectsById, { showProject = true } = {}) {
     note.title && h('h3', {}, note.title),
     h('p', { class: 'note-text' }, note.text),
     note.tags?.length ? h('div', { class: 'tags' }, note.tags.map((t) => h('span', { class: 'tag' }, `#${t}`))) : null,
+    savedLabel(note),
     h(
       'div',
       { class: 'note-actions' },
@@ -514,8 +590,7 @@ async function captureView() {
     'main',
     { class: 'view capture' },
     header('Idea Catcher', h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍')),
-    !hasKey() &&
-      h('a', { class: 'banner', href: '#/settings' }, 'Connect Claude, ChatGPT or Gemini in Settings to have notes sorted into projects automatically. Until then they are filed by keywords.'),
+    await saveStatus(),
     h('section', { class: 'recorder' }, mic, status),
     textarea,
     preview,
@@ -539,6 +614,7 @@ async function captureView() {
       ),
       h('button', { class: 'primary', onclick: save }, 'Save note')
     ),
+    !hasKey() && h('a', { class: 'banner', href: '#/account' }, 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
     pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
     h('h2', { class: 'section-title' }, 'Recent'),
     recent.length
@@ -966,7 +1042,7 @@ async function searchView() {
   return h('main', { class: 'view' }, header('Search'), input, results);
 }
 
-// ---------- settings ----------
+// ---------- settings (shown on the Account screen) ----------
 
 const cachedModels = (p) => {
   if (PROVIDERS[p].models) return PROVIDERS[p].models;
@@ -1074,7 +1150,7 @@ function aiSection(keywordCount) {
   );
 }
 
-async function settingsView() {
+async function accountView() {
   const keywordCount =
     (await db.getAll('notes')).filter((n) => n.organizedBy === 'keywords').length +
     (await db.getAll('images')).filter((i) => i.organizedBy === 'keywords').length;
@@ -1083,15 +1159,9 @@ async function settingsView() {
   return h(
     'main',
     { class: 'view settings' },
-    header('Settings'),
-    !isStandalone &&
-      h(
-        'section',
-        { class: 'card-section' },
-        h('h2', {}, 'Put it on your Home Screen'),
-        h('ol', {}, h('li', {}, 'Open this page in Safari.'), h('li', {}, 'Tap the Share button, then “Add to Home Screen”.'), h('li', {}, 'Open Idea Catcher from its icon; it runs full screen like an app.'))
-      ),
+    header('Account'),
     accountSection(),
+    h('h2', { class: 'section-title' }, 'Settings'),
     aiSection(keywordCount),
     h(
       'section',
@@ -1188,6 +1258,13 @@ async function settingsView() {
         'Delete all notes'
       )
     ),
+    !isStandalone &&
+      h(
+        'section',
+        { class: 'card-section' },
+        h('h2', {}, 'Put it on your Home Screen'),
+        h('ol', {}, h('li', {}, 'Open this page in Safari.'), h('li', {}, 'Tap the Share button, then “Add to Home Screen”.'), h('li', {}, 'Open Idea Catcher from its icon; it runs full screen like an app.'))
+      ),
     h('p', { class: 'muted small center' }, h('a', { href: 'privacy.html' }, 'Privacy'), ' · ', h('a', { href: 'terms.html' }, 'Terms'))
   );
 }
@@ -1232,8 +1309,7 @@ function passwordSheet({ title, fields, submit, danger, onSubmit }) {
   });
 }
 
-function authForm() {
-  let mode = localStorage.getItem('ic.authMode') || 'signup';
+function authForm({ mode = localStorage.getItem('ic.authMode') || 'signup', onDone } = {}) {
   const wrap = h('div', { class: 'auth' });
   const draw = () => {
     const email = h('input', { type: 'email', autocomplete: 'username', placeholder: 'Email', 'aria-label': 'Email', required: true, autocapitalize: 'off' });
@@ -1272,6 +1348,7 @@ function authForm() {
               if (mode === 'signup') await sync.signUp(email.value.trim(), password.value);
               else await sync.signIn(email.value.trim(), password.value);
               toast(before ? `Signed in. Adding ${before} item${before === 1 ? '' : 's'} from this device to your account…` : 'Signed in', 4000);
+              onDone?.();
               render();
             } catch (err) {
               error.textContent = err.message;
@@ -1317,7 +1394,7 @@ function accountSection() {
     return h(
       'section',
       { class: 'card-section' },
-      h('h2', {}, 'Account'),
+      h('h2', {}, 'Your account'),
       h('p', { class: 'muted small' }, 'Accounts and cloud sync work when Idea Catcher is opened from its own server address. This copy keeps notes in this browser only.')
     );
   }
@@ -1325,7 +1402,7 @@ function accountSection() {
     return h(
       'section',
       { class: 'card-section' },
-      h('h2', {}, 'Account'),
+      h('h2', {}, 'Your account'),
       h(
         'p',
         { class: 'muted small' },
@@ -1362,7 +1439,7 @@ function accountSection() {
   return h(
     'section',
     { class: 'card-section' },
-    h('h2', {}, 'Account'),
+    h('h2', {}, 'Your account'),
     h('p', {}, 'Signed in as ', h('strong', {}, account.email)),
     account.verified
       ? h('p', { class: 'small' }, '✓ Email confirmed')
@@ -1481,10 +1558,10 @@ async function verifyView(token) {
     .then(async () => {
       await sync.loadAccount();
       toast('Email confirmed ✓');
-      location.hash = '#/settings';
+      location.hash = '#/account';
     })
     .catch((e) => (msg.textContent = e.message));
-  return h('main', { class: 'view' }, header('Confirm email'), msg, h('a', { class: 'link', href: '#/settings' }, 'Go to Settings'));
+  return h('main', { class: 'view' }, header('Confirm email'), msg, h('a', { class: 'link', href: '#/account' }, 'Go to Account'));
 }
 
 function resetView(token) {
@@ -1505,7 +1582,7 @@ function resetView(token) {
           try {
             await sync.resetPassword(token, password.value);
             toast('Password saved. You are signed in.', 4000);
-            location.hash = '#/settings';
+            location.hash = '#/account';
           } catch (err) {
             error.textContent = err.message;
             button.disabled = false;
@@ -1524,7 +1601,7 @@ function resetView(token) {
 
 function nav(active) {
   const item = (href, icon, label, key) => h('a', { href, class: `nav-item ${active === key ? 'active' : ''}` }, h('span', { class: 'nav-icon' }, icon), h('span', {}, label));
-  return h('nav', { class: 'tabbar' }, item('#/', '🎙️', 'Capture', 'capture'), item('#/projects', '🗂️', 'Projects', 'projects'), item('#/settings', '⚙️', 'Settings', 'settings'));
+  return h('nav', { class: 'tabbar' }, item('#/', '🎙️', 'Capture', 'capture'), item('#/projects', '🗂️', 'Projects', 'projects'), item('#/account', '👤', 'Account', 'account'));
 }
 
 let renderToken = 0;
@@ -1542,15 +1619,16 @@ async function render() {
   } else if (route === 'search') {
     view = await searchView();
     active = 'projects';
-  } else if (route === 'settings') {
-    view = await settingsView();
-    active = 'settings';
+  } else if (route === 'account' || route === 'settings') {
+    // '#/settings' is the screen's old address; links to it still work.
+    view = await accountView();
+    active = 'account';
   } else if (route === 'verify' && id) {
     view = await verifyView(id);
-    active = 'settings';
+    active = 'account';
   } else if (route === 'reset' && id) {
     view = resetView(id);
-    active = 'settings';
+    active = 'account';
   } else {
     // Re-rendering the capture screen while typing would steal focus.
     if (document.activeElement?.classList.contains('draft') && token > 1 && app.querySelector('.capture')) {
@@ -1578,7 +1656,14 @@ resumePending();
 
 // Accounts: find out whether we're signed in, then keep notes in sync. When
 // another device's changes arrive, redraw, unless the user is typing in a form.
-sync.onAccountChange(() => location.hash.startsWith('#/settings') && !document.activeElement?.matches('input, textarea') && render());
+sync.onAccountChange(() => {
+  if (/^#\/(account|settings)/.test(location.hash)) {
+    if (!document.activeElement?.matches('input, textarea')) render();
+  } else refreshSaveStatus();
+});
+sync.onSyncState(refreshSaveStatus);
+addEventListener('online', refreshSaveStatus);
+addEventListener('offline', refreshSaveStatus);
 sync.onSynced(() => {
   const el = document.activeElement;
   if (el?.matches('input, textarea') && !el.classList.contains('draft')) return;

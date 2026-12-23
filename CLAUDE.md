@@ -5,22 +5,22 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 ## Status (December 2026)
 
 - `main` has everything: capture, projects, notes, board, search, backup/restore, a choice of Claude, ChatGPT or Gemini, and accounts with cloud sync (PR #2, merged 22 December 2026, which includes PR #1). GitHub Pages still serves a guest-only copy at https://xinggao531.github.io/idea-catcher/.
-- **Fly app:** `idea-journal` (region `iad`), at https://idea-journal.fly.dev. The user created it from Fly's website, which deployed the older static version with no disk. The accounts version has not been deployed there yet; the GitHub Action does that and creates the 1 GB disk. It needs the repo secret `FLY_API_TOKEN`.
+- **Fly app:** `idea-journal` (region `iad`), live at https://idea-journal.fly.dev since 23 December 2026 with accounts and sync, one machine and the 1 GB `data` disk.
+- **Deploying:** after merging to `main`, the user opens Fly › idea-journal › Deployments, clicks Deploy, then **Start Deploy** (ignoring the yellow "merge new files" box). The GitHub Action's deploy step fails until the repo secret `FLY_API_TOKEN` is set; its test step still counts.
 - Don't merge the `flyio-new-files` branch: Fly generated it, and its Dockerfile and `fly.toml` serve only the static files, without the accounts server.
 - **Optional:** the Fly secret `RESEND_API_KEY` enables confirm-email and reset-password emails. Without a verified domain Resend can only send to the account owner's own address. There is no custom domain; the app uses `*.fly.dev`.
 
 ## Next up
 
-1. Get the first Fly deploy of the accounts version working; fix whatever the deploy step reports.
-2. Add the other storage choices for signed-in users, which the user asked for ("both, user picks"): **Google Drive**, **bring-your-own Supabase**, then **Notion**. Notion can't be called from a browser (CORS, and OAuth needs a client secret), so it goes through the server as a relay that doesn't store notes. Settings already shows them as "coming next".
-3. Ideas discussed but not requested yet: Sign in with Google, an iPhone Shortcut that opens straight into recording, a native SwiftUI app (needs the user's MacBook with Xcode).
+1. Add the other storage choices for signed-in users, which the user asked for ("both, user picks"): **Google Drive**, **bring-your-own Supabase**, then **Notion**. Notion can't be called from a browser (CORS, and OAuth needs a client secret), so it goes through the server as a relay that doesn't store notes. The Account screen already shows them as "coming next".
+2. Ideas discussed but not requested yet: Sign in with Google, an iPhone Shortcut that opens straight into recording, a native SwiftUI app (needs the user's MacBook with Xcode).
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
 | `index.html`, `styles.css` | Page shell and styles (light and dark mode, safe-area aware) |
-| `app.js` | All screens: capture, projects, project notes and board, search, settings, account. Hash routing (`#/`, `#/projects`, `#/project/:id/:tab`, `#/search`, `#/settings`, `#/verify/:token`, `#/reset/:token`) |
+| `app.js` | All screens: capture, projects, project notes and board, search, account (which holds the settings). Hash routing (`#/`, `#/projects`, `#/project/:id/:tab`, `#/search`, `#/account` with `#/settings` as its old alias, `#/verify/:token`, `#/reset/:token`) |
 | `ai.js` | Categories, the offline keyword sorter, and the Claude / ChatGPT / Gemini calls (PR #1) |
 | `db.js` | IndexedDB (`projects`, `notes`, `images`), change tracking and tombstones for sync (PR #2), export/import |
 | `sync.js` | Account API calls and the push/pull sync engine (PR #2) |
@@ -35,13 +35,14 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 - Write user-facing text in plain, friendly language. The user is not a developer: explain setup steps click by click and avoid jargon in chat.
 - Never commit secrets. AI keys stay on the user's device (localStorage) and must never be sent to the Idea Catcher server.
 - Don't put model IDs in commit messages or PR text.
-- Work on a branch and open a PR; every push to `main` deploys to Fly.
+- Work on a branch and open a PR; see Status for how `main` gets to Fly.
 
 ## How it works
 
 - **Capture:** the mic uses Safari's `webkitSpeechRecognition` (restarted on `onend`, since iOS stops after pauses); the iPhone keyboard's dictation is the fallback. A raw note is saved first under the project id `__pending`, then sorted, so nothing is lost if the phone locks.
 - **Sorting:** the AI gets the note, any screenshot, and the list of existing projects, and must return JSON matching `SCHEMA` in `ai.js` (structured output): items with title, cleaned note, kind, tags, an existing `project_id` or a new project name and category, and an updated project summary. Claude models: `claude-opus-5-5` (default, low effort, server-side refusal fallback), `claude-sonnet-5-5`, `claude-haiku-4-5` (no effort or fallback params). ChatGPT uses Chat Completions with a strict `json_schema`; Gemini uses `generateContent` with `responseJsonSchema`. Their model lists load live from the user's key. Without a key or offline, `organizeOffline` files by keywords and marks notes `organizedBy: 'keywords'` for a later "Re-sort".
 - **Storage modes:** guest (browser only); signed in with **Idea Catcher cloud** (synced through the server); signed in with **This device only**. Notes on the device are added to the account at sign-in; sign-out uploads anything unsaved, then clears the device.
+- **Saving status:** `saveStatus()` in `app.js` draws the main-screen card (signed in or not, where notes are saved, sign-up buttons) and `savedLabel()` marks each note; `refreshSaveStatus()` updates both in place after each sync attempt.
 - **Sync:** local writes stamp `updatedAt` and `_dirty`; deletes become tombstones that reads hide. `sync.js` pushes dirty records (screenshot files first, via `PUT /api/images/:id`), then pulls changes after a per-user sequence cursor. Last write wins per record. Sync runs about 2 s after a change, on app open, on returning to the foreground, on coming online, and every minute.
 - **Server security:** scrypt password hashes; session tokens and email links stored only as SHA-256 hashes; `HttpOnly` `SameSite=Lax` cookie (`Secure` in production); rate limits on sign-up, login, reset and verification; forgot-password doesn't reveal whether an account exists; state-changing requests need the `X-Idea-Catcher: 1` header and a same-origin `Origin`; strict CSP and HSTS; only an allowlist of app files is served. The app and API share one address because Safari blocks cross-site login cookies.
 - **Privacy:** `privacy.html` and `terms.html` describe exactly the above. Update them whenever what's stored or who receives it changes. Account deletion cascades to all of a user's rows.

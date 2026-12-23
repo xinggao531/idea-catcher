@@ -6,8 +6,8 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 
 ## What it does
 
-- **Talk or type.** The big mic uses live speech recognition. When you tap stop, the note saves automatically (you can turn that off in Settings). The 🎤 on the iPhone keyboard also works in the text box.
-- **Sorts itself.** Connect the AI of your choice in Settings: **Claude**, **ChatGPT** or **Gemini**, with your own API key, and pick the model. Each note goes to that model, which:
+- **Talk or type.** The big mic uses live speech recognition. When you tap stop, the note saves automatically (you can turn that off in Account). The 🎤 on the iPhone keyboard also works in the text box.
+- **Sorts itself.** Connect the AI of your choice in Account: **Claude**, **ChatGPT** or **Gemini**, with your own API key, and pick the model. Each note goes to that model, which:
   - splits a ramble into separate ideas when they're unrelated,
   - removes the "um"s and fixes mis-heard words without adding anything,
   - files each idea under an existing project, or starts a new one in the right category,
@@ -15,18 +15,19 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 - **Screenshots.** Attach one on the capture screen and the AI reads it to decide which project it belongs to. You can also add several at once from inside a project. They go on that project's **Board**, a whiteboard where notes and images are cards you drag around.
 - **Categories.** Project ideas: interior design, vibe-coding games, websites, apps, AI videos, singing recordings, photography, other. Life projects: wedding planning, reading list, travel, health, home & errands, other. You can change a project's category, rename it or create one by hand.
 - **Find it later.** Projects are grouped by category. Search covers every note, tag, project and screenshot caption.
-- **Timestamps and delete.** Every note and image shows when you captured it, and each one can be deleted. So can whole projects, or everything at once from Settings. Notes can also be moved to another project.
-- **Works offline.** With no signal or no key, notes are filed by keywords. Use Settings › *Re-sort* later to sort them properly.
+- **Timestamps and delete.** Every note and image shows when you captured it, and each one can be deleted. So can whole projects, or everything at once from Account. Notes can also be moved to another project.
+- **Shows where notes are saved.** The main screen says whether you're signed in, and every note is marked as on this device, waiting to upload, or in your account.
+- **Works offline.** With no signal or no key, notes are filed by keywords. Use Account › *Re-sort* later to sort them properly.
 
 ## Accounts and where notes are stored
 
-- **Guest (no account):** everything stays in the browser on that device. Use Settings › **Export backup** now and then.
-- **With an account** (email and password, Settings › Account), pick where notes go:
+- **Guest (no account):** everything stays in the browser on that device. Use Account › **Export backup** now and then.
+- **With an account** (email and password; sign up from the main screen or the Account tab), pick where notes go:
   - **Idea Catcher cloud:** synced across all your devices through the Idea Catcher server. Edits upload a couple of seconds after you make them; other devices pick them up when the app opens or every minute while it's open. If the same note is edited on two devices, the latest edit wins.
   - **This device only:** nothing is uploaded.
   - Google Drive, Supabase and Notion are planned next.
 - Notes already on a device are added to the account when you sign in. Signing out uploads anything unsaved, then removes the notes from that device.
-- **Download my data** and **Delete account** are in Settings › Account. Deleting removes the account, notes and screenshots from the server immediately.
+- **Download my data** and **Delete account** are in the Account tab. Deleting removes the account, notes and screenshots from the server immediately.
 
 AI keys always stay on the device and are never sent to the Idea Catcher server. See [privacy.html](privacy.html) and [terms.html](terms.html); review them before inviting other people, since they're a plain-language starting point, not legal advice.
 
@@ -45,7 +46,7 @@ For ChatGPT and Gemini you can also type a model ID. Every provider gets the sam
 | File | What it is |
 | --- | --- |
 | `index.html`, `styles.css` | Page shell and styles (light and dark mode) |
-| `app.js` | Screens: capture, projects, project notes and board, search, settings |
+| `app.js` | Screens: capture, projects, project notes and board, search, account and settings |
 | `ai.js` | Categories, the Claude / ChatGPT / Gemini calls that sort notes, and the offline keyword sorter |
 | `db.js` | IndexedDB storage, change tracking for sync, export and import |
 | `sync.js` | Accounts and Idea Catcher cloud sync |
