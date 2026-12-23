@@ -65,6 +65,8 @@ export function openDb(path) {
     CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
     INSERT OR IGNORE INTO counters VALUES ('seq', 0);
   `);
+  // Added after the first release: a small profile photo (JPEG data URL).
+  if (!db.prepare('PRAGMA table_info(users)').all().some((c) => c.name === 'photo')) db.exec('ALTER TABLE users ADD COLUMN photo TEXT');
   return db;
 }
 

@@ -1,10 +1,13 @@
 import * as db from './db.js';
 import * as sync from './sync.js';
 import { openSketch, clearSketchDraft } from './sketch.js';
+import { avatar } from './avatar.js';
 import { CATEGORIES, KINDS, categoryById, organizeOffline } from './ai.js';
 import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, setKey, setModel, setProvider, suggestModel } from './ai.js';
 
-const PENDING = '__pending';
+const PENDING = '__pending'; // saved, being sorted
+const DRAFT = '__draft'; // attached to the note being written
+const MAX_FILE = 8 * 1024 * 1024; // the server's limit
 const app = document.getElementById('app');
 
 // ---------- tiny DOM helper (all user text goes through textContent) ----------
@@ -85,7 +88,10 @@ async function resizeImage(file, max = 1568) {
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
-  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff'; // JPEG has no transparency
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
 }
 
@@ -113,11 +119,11 @@ function forgetURL(id) {
   if (cached) URL.revokeObjectURL(cached.url);
   urlCache.delete(id);
 }
-const imgLabel = (image) => image.caption || (image.drawing ? 'Drawing' : 'Screenshot');
+const imgLabel = (image) => image.caption || image.file?.name || (image.drawing ? 'Drawing' : 'Picture');
 
-function pickImages(multiple = true) {
+function pickFiles({ accept, multiple = true } = {}) {
   return new Promise((resolve) => {
-    const input = h('input', { type: 'file', accept: 'image/*', multiple, style: { display: 'none' } });
+    const input = h('input', { type: 'file', accept, multiple, style: { display: 'none' } });
     input.addEventListener('change', () => {
       resolve([...input.files]);
       input.remove();
@@ -127,6 +133,80 @@ function pickImages(multiple = true) {
   });
 }
 
+// Pictures are shrunk and shown; any other file is kept as it is. Both live in
+// the `images` store, and a non-picture has `file: { name, type, size }`.
+async function addFiles(files, projectId, extra = {}) {
+  let added = 0;
+  for (const f of files) {
+    const rec = { id: db.uid(), projectId, createdAt: Date.now() + added, caption: '', ...extra };
+    if (f.type.startsWith('image/')) rec.blob = await resizeImage(f).catch(() => null);
+    if (!rec.blob) {
+      if (f.size > MAX_FILE) {
+        toast(`“${f.name}” is too big. Files can be up to 8 MB.`, 4000);
+        continue;
+      }
+      rec.blob = f.slice(0, f.size, 'application/octet-stream');
+      rec.file = { name: f.name, type: f.type, size: f.size };
+    }
+    await db.put('images', rec);
+    added++;
+  }
+  return added;
+}
+
+const fmtSize = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
+
+// Hands the file to iOS (or the browser) to open or save. It is never opened
+// inside the app, so a file can't run code here.
+async function openFile({ blob, file }) {
+  const f = new File([blob], file.name, { type: file.type || 'application/octet-stream' });
+  if (navigator.canShare?.({ files: [f] })) return navigator.share({ files: [f] }).catch(() => {});
+  const url = URL.createObjectURL(new Blob([blob], { type: 'application/octet-stream' }));
+  h('a', { href: url, download: file.name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** A small square for a picture, drawing or file. */
+function tile(image, onclick = () => openImage(image)) {
+  return h(
+    'button',
+    { class: 'tile', type: 'button', 'aria-label': imgLabel(image), onclick },
+    image.file ? [h('span', { class: 'tile-icon' }, '📄'), h('span', { class: 'tile-name' }, image.file.name)] : image.blob ? h('img', { src: imgURL(image), alt: '' }) : h('span', { class: 'tile-icon' }, '🖼')
+  );
+}
+
+// ---------- notes and their attachments ----------
+
+const attachmentIds = (note) => note.imageIds || (note.imageId ? [note.imageId] : []);
+const attachmentsOf = async (note) => (await Promise.all(attachmentIds(note).map((id) => db.get('images', id)))).filter(Boolean);
+
+async function askDeleteNote(note) {
+  const attached = await attachmentsOf(note);
+  if (!confirm(attached.length ? `Delete this note and its ${attached.length === 1 ? 'attachment' : `${attached.length} attachments`}?` : 'Delete this note?')) return false;
+  await db.remove('notes', note.id);
+  for (const i of attached) await deleteImageOnly(i.id);
+  toast('Note deleted');
+  render();
+  return true;
+}
+
+async function deleteImageOnly(id) {
+  await db.remove('images', id);
+  forgetURL(id);
+}
+
+async function deleteImage(id) {
+  await deleteImageOnly(id);
+  for (const n of await db.getAll('notes')) {
+    if (!attachmentIds(n).includes(id)) continue;
+    const { imageId: _, ...rest } = n;
+    const imageIds = attachmentIds(n).filter((x) => x !== id);
+    // A note without words only existed to hold its attachments.
+    if (n.wordless && !imageIds.length) await db.remove('notes', n.id);
+    else await db.put('notes', { ...rest, imageIds });
+  }
+}
+
 // ---------- filing: raw note -> organized notes in projects ----------
 
 let filing = Promise.resolve();
@@ -134,14 +214,10 @@ let filing = Promise.resolve();
 // Saves the raw capture first (so nothing is lost if the phone locks mid-way),
 // then sorts it. Captures are filed one at a time so a new project created by
 // one note is visible when the next note is sorted.
-async function capture({ text, imageBlob, drawing }) {
+async function capture(text, attachments) {
   const createdAt = Date.now();
-  let imageId = null;
-  if (imageBlob) {
-    imageId = db.uid();
-    await db.put('images', { id: imageId, projectId: PENDING, blob: imageBlob, createdAt, caption: '', ...(drawing ? { drawing } : {}) });
-  }
-  const pending = await db.put('notes', { id: db.uid(), projectId: PENDING, text, raw: text, imageId, createdAt });
+  const pending = await db.put('notes', { id: db.uid(), projectId: PENDING, text, raw: text, imageIds: attachments.map((i) => i.id), createdAt });
+  for (const i of attachments) await db.put('images', { ...i, projectId: PENDING, createdAt });
   filing = filing.then(() => fileNote(pending)).catch((e) => console.error(e));
   return filing;
 }
@@ -170,65 +246,72 @@ async function resolveProject(item, projects) {
   return project;
 }
 
-async function sortText({ text, imageBlob, isDrawing, createdAt, projects }) {
+// What the AI gets to see: up to five pictures, and the names of other files.
+async function aiInput({ text, attachments, createdAt, projects }) {
+  const images = [];
+  for (const i of attachments.filter((a) => !a.file && a.blob).slice(0, 5)) {
+    images.push({ base64: await blobToBase64(i.blob), mediaType: i.blob.type || 'image/jpeg', isDrawing: !!i.drawing });
+  }
+  return { text, images, files: attachments.filter((a) => a.file).map((a) => a.file.name), projects, when: new Date(createdAt) };
+}
+
+async function sortText({ text, attachments, createdAt, projects }) {
   if (hasKey() && navigator.onLine) {
     try {
-      const image = imageBlob ? { base64: await blobToBase64(imageBlob), mediaType: imageBlob.type || 'image/jpeg', isDrawing } : null;
-      const items = await organizeWithAI({ text, image, projects, when: new Date(createdAt) });
-      return { items, by: 'ai' };
+      return { items: await organizeWithAI(await aiInput({ text, attachments, createdAt, projects })), by: 'ai' };
     } catch (e) {
       console.error(e);
       toast(`Couldn't reach ${PROVIDERS[getProvider()].short} (${e.message || e}). Filed by keywords for now.`, 5000);
     }
   }
-  return { items: organizeOffline({ text: text || (isDrawing ? 'Drawing' : 'Screenshot'), projects }), by: 'keywords' };
+  const [first] = attachments;
+  const items = organizeOffline({ text: text || (first ? imgLabel(first) : ''), projects });
+  if (!text.trim()) items[0].note = ''; // the title says it all
+  return { items, by: 'keywords' };
+}
+
+/** Saves the sorted items as notes. Attachments stay with the first one. */
+async function saveItems({ note, attachments, items, by, projects }) {
+  const names = new Set();
+  for (const [i, item] of items.entries()) {
+    const project = await resolveProject(item, projects);
+    names.add(project.name);
+    await db.put('notes', {
+      id: i === 0 ? note.id : db.uid(),
+      projectId: project.id,
+      title: item.title,
+      text: item.note,
+      raw: note.raw,
+      kind: KINDS.includes(item.kind) ? item.kind : 'idea',
+      tags: item.tags || [],
+      createdAt: note.createdAt,
+      organizedBy: by,
+      ...(note.updatedAt && i === 0 ? { updatedAt: note.updatedAt } : {}),
+      ...(note.board && i === 0 ? { board: note.board } : {}),
+      ...(attachments.length && i === 0 ? { imageIds: attachments.map((a) => a.id), ...(note.raw?.trim() ? {} : { wordless: true }) } : {}),
+    });
+    if (i > 0) continue;
+    for (const a of attachments) {
+      await db.put('images', {
+        ...a,
+        projectId: project.id,
+        caption: a.file ? a.caption : item.title,
+        description: attachments.length === 1 && !a.file ? item.note : '',
+        organizedBy: by,
+      });
+    }
+  }
+  return names;
 }
 
 async function fileNote(pending) {
   setBusy(true);
   try {
     const projects = await db.getAll('projects');
-    const image = pending.imageId ? await db.get('images', pending.imageId) : null;
-    const { items, by } = await sortText({
-      text: pending.text,
-      imageBlob: image?.blob,
-      isDrawing: !!image?.drawing,
-      createdAt: pending.createdAt,
-      projects,
-    });
-
-    let firstProject = null;
-    const names = new Set();
-    for (const [i, item] of items.entries()) {
-      const project = await resolveProject(item, projects);
-      firstProject ||= project;
-      names.add(project.name);
-      if (image && !pending.text.trim() && i === 0) {
-        // A bare screenshot: its description becomes the image caption, not a separate note.
-        continue;
-      }
-      await db.put('notes', {
-        id: i === 0 ? pending.id : db.uid(),
-        projectId: project.id,
-        title: item.title,
-        text: item.note,
-        raw: pending.raw,
-        kind: KINDS.includes(item.kind) ? item.kind : 'idea',
-        tags: item.tags || [],
-        createdAt: pending.createdAt,
-        organizedBy: by,
-      });
-    }
-    if (image && !pending.text.trim()) await db.remove('notes', pending.id);
-    if (image) {
-      await db.put('images', {
-        ...image,
-        projectId: firstProject.id,
-        caption: items[0].title,
-        description: items[0].note,
-        organizedBy: by,
-      });
-    }
+    const attachments = await attachmentsOf(pending);
+    if (!pending.text.trim() && !attachments.length) return await db.remove('notes', pending.id);
+    const { items, by } = await sortText({ text: pending.text, attachments, createdAt: pending.createdAt, projects });
+    const names = await saveItems({ note: pending, attachments, items, by, projects });
     toast(`Filed under ${[...names].join(', ')}${by === 'ai' ? ' ✨' : ''}`);
   } finally {
     setBusy(false);
@@ -236,10 +319,19 @@ async function fileNote(pending) {
   }
 }
 
+/** Notes, and board pictures that belong to no note, that were only filed by keywords. */
+async function keywordFiled() {
+  const allNotes = await db.getAll('notes');
+  const attached = new Set(allNotes.flatMap(attachmentIds));
+  return {
+    notes: allNotes.filter((n) => n.organizedBy === 'keywords'),
+    images: (await db.getAll('images')).filter((i) => i.organizedBy === 'keywords' && !attached.has(i.id)),
+  };
+}
+
 // Re-sort notes that were filed by keywords (no key / offline at the time) with the chosen AI.
 async function resortWithAI() {
-  const notes = (await db.getAll('notes')).filter((n) => n.organizedBy === 'keywords');
-  const images = (await db.getAll('images')).filter((i) => i.organizedBy === 'keywords');
+  const { notes, images } = await keywordFiled();
   if (!notes.length && !images.length) return toast('Nothing to re-sort.');
   setBusy(true);
   let done = 0;
@@ -247,30 +339,15 @@ async function resortWithAI() {
     const projects = await db.getAll('projects');
     const autoProjects = new Set();
     for (const n of notes) {
-      const items = await organizeWithAI({ text: n.raw || n.text, projects, when: new Date(n.createdAt) });
+      const attachments = await attachmentsOf(n);
+      const text = n.wordless ? '' : n.raw || n.text;
+      const items = await organizeWithAI(await aiInput({ text, attachments, createdAt: n.createdAt, projects }));
       autoProjects.add(n.projectId);
-      for (const [i, item] of items.entries()) {
-        const project = await resolveProject(item, projects);
-        await db.put('notes', {
-          ...n,
-          id: i === 0 ? n.id : db.uid(),
-          projectId: project.id,
-          title: item.title,
-          text: item.note,
-          kind: item.kind,
-          tags: item.tags,
-          organizedBy: 'ai',
-        });
-      }
+      await saveItems({ note: { ...n, raw: text }, attachments, items, by: 'ai', projects });
       done++;
     }
     for (const img of images) {
-      const items = await organizeWithAI({
-        text: '',
-        image: { base64: await blobToBase64(img.blob), mediaType: img.blob.type || 'image/jpeg', isDrawing: !!img.drawing },
-        projects,
-        when: new Date(img.createdAt),
-      });
+      const items = await organizeWithAI(await aiInput({ text: '', attachments: [img], createdAt: img.createdAt, projects }));
       autoProjects.add(img.projectId);
       const project = await resolveProject(items[0], projects);
       await db.put('images', { ...img, projectId: project.id, caption: items[0].title, description: items[0].note, organizedBy: 'ai' });
@@ -434,7 +511,7 @@ async function saveStatus() {
   const title = 'Signed in';
   if (account.storage !== 'cloud') return card('📱', title, 'Notes are saved on this device only.', { action: manage });
 
-  const waiting = (await Promise.all(['projects', 'notes', 'images'].map((store) => db.dirty(store)))).flat().filter((r) => r.projectId !== PENDING).length;
+  const waiting = (await Promise.all(['projects', 'notes', 'images'].map((store) => db.dirty(store)))).flat().filter((r) => !sync.isLocalOnly(r)).length;
   const changes = `${waiting} change${waiting === 1 ? '' : 's'}`;
   const st = sync.syncState;
   if (!navigator.onLine) return card('📴', title, waiting ? `Offline. ${changes} will upload when you reconnect.` : 'Offline. New notes will upload when you reconnect.', { warn: true, action: manage });
@@ -454,7 +531,8 @@ async function refreshSaveStatus() {
   labels.forEach((el, i) => notes[i] && el.replaceWith(savedLabel(notes[i])));
 }
 
-function noteCard(note, projectsById, { showProject = true } = {}) {
+function noteCard(note, projectsById, imagesById, { showProject = true } = {}) {
+  const attachments = attachmentIds(note).map((id) => imagesById[id]).filter(Boolean);
   const project = projectsById[note.projectId];
   const cat = project && categoryById(project.category);
   const menu = h(
@@ -465,6 +543,7 @@ function noteCard(note, projectsById, { showProject = true } = {}) {
       onchange: async (e) => {
         if (!e.target.value) return;
         await db.put('notes', { ...note, projectId: e.target.value, organizedBy: 'manual' });
+        for (const { board: _, ...i } of await attachmentsOf(note)) await db.put('images', { ...i, projectId: e.target.value, organizedBy: 'manual' });
         await touchProject(e.target.value);
         toast(`Moved to ${projectsById[e.target.value].name}`);
         render();
@@ -486,7 +565,8 @@ function noteCard(note, projectsById, { showProject = true } = {}) {
       h('span', { class: 'kind' }, KIND_LABEL[note.kind] || KIND_LABEL.idea)
     ),
     note.title && h('h3', {}, note.title),
-    h('p', { class: 'note-text' }, note.text),
+    note.text && h('p', { class: 'note-text' }, note.text),
+    attachments.length ? h('div', { class: 'tiles' }, attachments.map((i) => tile(i))) : null,
     note.tags?.length ? h('div', { class: 'tags' }, note.tags.map((t) => h('span', { class: 'tag' }, `#${t}`))) : null,
     savedLabel(note),
     h(
@@ -504,12 +584,7 @@ function noteCard(note, projectsById, { showProject = true } = {}) {
           {
             class: 'icon danger',
             'aria-label': 'Delete note',
-            onclick: async () => {
-              if (!confirm('Delete this note?')) return;
-              await db.remove('notes', note.id);
-              toast('Note deleted');
-              render();
-            },
+            onclick: () => askDeleteNote(note),
           },
           '🗑'
         )
@@ -518,11 +593,112 @@ function noteCard(note, projectsById, { showProject = true } = {}) {
   );
 }
 
-let draftImage = null; // { blob, url, drawing? }
+// Redraws the attachments of the note being written, wherever the screen is now.
+async function showDrafts(box = app.querySelector('.draft-tiles')) {
+  if (!box) return;
+  const drafts = (await db.byProject('images', DRAFT)).sort((a, b) => a.createdAt - b.createdAt);
+  box.replaceChildren(
+    ...drafts.map((image) =>
+      h(
+        'div',
+        { class: 'draft-tile' },
+        tile(image, async () => {
+          if (!image.drawing) return openImage(image);
+          await editDrawing(image);
+          showDrafts();
+        }),
+        h(
+          'button',
+          {
+            class: 'icon remove',
+            type: 'button',
+            'aria-label': `Remove ${image.file ? 'file' : image.drawing ? 'drawing' : 'picture'}`,
+            onclick: async () => {
+              if (image.drawing && !confirm('Remove this drawing?')) return;
+              await deleteImageOnly(image.id);
+              showDrafts();
+            },
+          },
+          '✕'
+        )
+      )
+    )
+  );
+}
+
+async function editDrawing(image) {
+  const result = await openSketch({ drawing: image.drawing, draftKey: image.id });
+  if (!result) return false;
+  // Start from the latest copy: it may have been moved or synced meanwhile.
+  const { drawing: _, ...latest } = (await db.get('images', image.id)) || image;
+  await db.put('images', { ...latest, blob: result.blob, blobAt: Date.now(), ...(result.drawing ? { drawing: result.drawing } : {}) });
+  clearSketchDraft(image.id);
+  return true;
+}
+
+/** Opens a blank drawing pad and stores the result. */
+async function newDrawing(projectId, draftKey, extra = {}) {
+  const result = await openSketch({ draftKey });
+  if (!result) return false;
+  await db.put('images', { id: db.uid(), projectId, blob: result.blob, ...(result.drawing ? { drawing: result.drawing } : {}), createdAt: Date.now(), caption: '', ...extra });
+  clearSketchDraft(draftKey);
+  return true;
+}
+
+function plusMenu() {
+  const wrap = h('div', { class: 'plus-wrap' });
+  const plus = h('button', { class: 'plus', type: 'button', 'aria-label': 'Add to this note', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => toggle() }, '＋');
+  let menu = null;
+  const outside = (e) => !wrap.contains(e.target) && toggle(false);
+  const escape = (e) => {
+    if (e.key !== 'Escape') return;
+    toggle(false);
+    plus.focus();
+  };
+  const toggle = (open = !menu) => {
+    menu?.remove();
+    menu = null;
+    document.removeEventListener('pointerdown', outside);
+    document.removeEventListener('keydown', escape);
+    plus.setAttribute('aria-expanded', String(open));
+    if (!open) return;
+    const item = (icon, label, action) =>
+      h('button', { type: 'button', role: 'menuitem', onclick: () => {
+        toggle(false);
+        action();
+      } }, h('span', { 'aria-hidden': 'true' }, icon), label);
+    menu = h(
+      'div',
+      { class: 'plus-menu', role: 'menu' },
+      item('📎', 'Upload files', async () => {
+        await addFiles(await pickFiles(), DRAFT);
+        showDrafts();
+      }),
+      item('✏️', 'Draw', async () => {
+        if (await newDrawing(DRAFT, 'capture')) showDrafts();
+      })
+    );
+    wrap.append(menu);
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+  };
+  wrap.append(plus);
+  return wrap;
+}
+
+/** One line to start with, then as tall as the text (the stylesheet caps it). */
+function growDraft(textarea = app.querySelector('.draft')) {
+  if (!textarea) return;
+  textarea.style.height = 'auto';
+  textarea.style.height = `${textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight}px`;
+}
+
+let saving = false; // a double tap must not save twice
 
 async function captureView() {
-  const { projects, notes } = await loadAll();
+  const { projects, notes, images } = await loadAll();
   const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
+  const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
   const pendingCount = notes.filter((n) => n.projectId === PENDING).length;
   const recent = notes
     .filter((n) => n.projectId !== PENDING)
@@ -531,63 +707,39 @@ async function captureView() {
 
   const textarea = h('textarea', {
     class: 'draft',
-    placeholder: SR ? 'Tap the mic and talk, or type here…' : 'Type, or tap 🎤 on the keyboard to dictate…',
-    rows: 4,
+    'aria-label': 'Note',
+    placeholder: SR ? 'Talk, or type here…' : 'Type, or use the keyboard 🎤…',
+    rows: 1,
     value: localStorage.getItem('ic.draft') || '',
-    oninput: () => localStorage.setItem('ic.draft', textarea.value),
+    oninput: () => {
+      localStorage.setItem('ic.draft', textarea.value);
+      growDraft(textarea);
+    },
   });
 
   const status = h('p', { class: 'mic-status' }, rec.on ? 'Listening… tap to stop and save' : 'Tap to talk');
   const mic = h('button', { class: `mic ${rec.on ? 'on' : ''}`, 'aria-label': 'Record a note' }, h('span', { class: 'mic-icon' }, '🎙️'));
-
-  const preview = h('div', { class: 'draft-image' });
-  const showPreview = () => {
-    preview.replaceChildren();
-    if (!draftImage) return;
-    const { drawing } = draftImage;
-    preview.append(
-      h('img', { src: draftImage.url, alt: drawing ? 'Drawing to attach. Tap to edit' : 'Screenshot to attach', onclick: drawing && draw }),
-      h(
-        'button',
-        {
-          class: 'icon',
-          'aria-label': drawing ? 'Remove drawing' : 'Remove screenshot',
-          onclick: () => {
-            if (drawing && !confirm('Remove this drawing?')) return;
-            clearSketchDraft('capture');
-            attach(null);
-          },
-        },
-        '✕'
-      )
-    );
-  };
-  const attach = (image) => {
-    if (draftImage) URL.revokeObjectURL(draftImage.url);
-    draftImage = image && { ...image, url: URL.createObjectURL(image.blob) };
-    // The screen may have been redrawn (e.g. by sync) while the drawing pad was open.
-    if (preview.isConnected) showPreview();
-    else render();
-  };
-  const draw = async () => {
-    if (draftImage && !draftImage.drawing && !confirm('Replace the screenshot with a drawing?')) return;
-    const result = await openSketch({ drawing: draftImage?.drawing, draftKey: 'capture' });
-    if (result) attach(result);
-  };
-  showPreview();
+  const draftTiles = h('div', { class: 'tiles draft-tiles' });
+  await showDrafts(draftTiles);
 
   const save = async () => {
-    const text = textarea.value.trim();
-    if (!text && !draftImage) return toast('Nothing to save yet.');
-    const { blob: imageBlob, drawing } = draftImage || {};
-    if (draftImage) URL.revokeObjectURL(draftImage.url);
-    draftImage = null;
-    textarea.value = '';
-    localStorage.removeItem('ic.draft');
-    if (drawing) clearSketchDraft('capture');
-    showPreview();
-    toast(hasKey() ? 'Saved — sorting it out…' : 'Saved');
-    await capture({ text, imageBlob, drawing });
+    if (saving) return;
+    saving = true;
+    let filed;
+    try {
+      const text = textarea.value.trim();
+      const attachments = (await db.byProject('images', DRAFT)).sort((a, b) => a.createdAt - b.createdAt);
+      if (!text && !attachments.length) return toast('Nothing to save yet.');
+      textarea.value = '';
+      localStorage.removeItem('ic.draft');
+      growDraft(textarea);
+      draftTiles.replaceChildren();
+      toast(hasKey() ? 'Saved — sorting it out…' : 'Saved');
+      filed = capture(text, attachments);
+    } finally {
+      saving = false;
+    }
+    await filed;
   };
 
   const setListeningUI = (on) => {
@@ -606,6 +758,8 @@ async function captureView() {
     } else if (startListening(textarea, (t, stopped) => {
       textarea.value = t;
       localStorage.setItem('ic.draft', t);
+      growDraft(textarea);
+      textarea.scrollTop = textarea.scrollHeight;
       if (stopped) setListeningUI(false);
     })) {
       setListeningUI(true);
@@ -620,33 +774,42 @@ async function captureView() {
     await saveStatus(),
     h('section', { class: 'recorder' }, mic, status),
     textarea,
-    preview,
-    h(
-      'div',
-      { class: 'row capture-actions' },
-      h(
-        'button',
-        {
-          class: 'secondary',
-          onclick: async () => {
-            if (draftImage?.drawing && !confirm('Replace your drawing with a screenshot?')) return;
-            const [file] = await pickImages(false);
-            if (!file) return;
-            attach({ blob: await resizeImage(file) });
-            clearSketchDraft('capture');
-          },
-        },
-        '🖼 Screenshot'
-      ),
-      h('button', { class: 'secondary', onclick: draw }, '✏️ Draw'),
-      h('button', { class: 'primary', onclick: save }, 'Save note')
-    ),
+    draftTiles,
+    h('div', { class: 'row capture-actions' }, plusMenu(), h('button', { class: 'primary', onclick: save }, 'Save note')),
     !hasKey() && h('a', { class: 'banner', href: '#/account' }, 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
     pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
     h('h2', { class: 'section-title' }, 'Recent'),
     recent.length
-      ? h('div', { class: 'notes' }, recent.map((n) => noteCard(n, byId)))
+      ? h('div', { class: 'notes' }, recent.map((n) => noteCard(n, byId, imagesById)))
       : h('p', { class: 'muted center empty' }, 'Your notes will show up here, with the time you said them.')
+  );
+}
+
+// The Notes tab: every note, newest first, or grouped into projects.
+const notesTabs = (tab) =>
+  h(
+    'div',
+    { class: 'tabs', role: 'tablist' },
+    [['notes', 'All notes'], ['projects', 'By project']].map(([id, label]) => h('a', { class: `tab ${id === tab ? 'active' : ''}`, href: `#/${id}`, role: 'tab', 'aria-selected': String(id === tab) }, label))
+  );
+
+let notesShown = 50;
+async function notesView() {
+  const { projects, notes, images } = await loadAll();
+  const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
+  const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
+  const all = notes.filter((n) => n.projectId !== PENDING).sort((a, b) => b.createdAt - a.createdAt);
+  return h(
+    'main',
+    { class: 'view' },
+    header('Notes', h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍')),
+    notesTabs('notes'),
+    all.length ? h('div', { class: 'notes' }, all.slice(0, notesShown).map((n) => noteCard(n, byId, imagesById))) : h('p', { class: 'muted center empty' }, 'Your notes will show up here, with the time you said them.'),
+    all.length > notesShown &&
+      h('p', { class: 'center' }, h('button', { class: 'link', onclick: () => {
+        notesShown += 50;
+        render({ keepScroll: true });
+      } }, `Show more (${all.length - notesShown} older)`))
   );
 }
 
@@ -679,7 +842,7 @@ async function projectsView() {
                 'div',
                 { class: 'pc-meta' },
                 `${counts[p.id] || 0} note${counts[p.id] === 1 ? '' : 's'}`,
-                imgCounts[p.id] ? ` · ${imgCounts[p.id]} image${imgCounts[p.id] === 1 ? '' : 's'}` : '',
+                imgCounts[p.id] ? ` · ${imgCounts[p.id]} attachment${imgCounts[p.id] === 1 ? '' : 's'}` : '',
                 ` · ${fmtTime(p.updatedAt)}`
               )
             )
@@ -694,7 +857,7 @@ async function projectsView() {
     'main',
     { class: 'view' },
     header(
-      'Projects',
+      'Notes',
       h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍'),
       h(
         'button',
@@ -712,6 +875,7 @@ async function projectsView() {
         '＋'
       )
     ),
+    notesTabs('projects'),
     projects.length ? sections : h('p', { class: 'muted center empty' }, 'Projects appear here as you talk. Try: “For the living room, a sage green accent wall with a walnut shelf.”')
   );
 }
@@ -721,6 +885,8 @@ async function projectView(id, tab = 'notes') {
   if (!project) return h('main', { class: 'view' }, header('Not found'), h('p', {}, h('a', { href: '#/projects' }, 'Back to projects')));
   const [notes, images, allProjects] = await Promise.all([db.byProject('notes', id), db.byProject('images', id), db.getAll('projects')]);
   const byId = Object.fromEntries(allProjects.map((p) => [p.id, p]));
+  const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
+  const boardNotes = notes.filter((n) => !(n.wordless && attachmentIds(n).some((x) => imagesById[x]))); // their pictures are already on the board
   const cat = categoryById(project.category);
 
   const catSelect = h(
@@ -740,7 +906,7 @@ async function projectView(id, tab = 'notes') {
     'div',
     { class: 'tabs', role: 'tablist' },
     ['notes', 'board'].map((t) =>
-      h('a', { class: `tab ${t === tab ? 'active' : ''}`, href: `#/project/${id}/${t}`, role: 'tab' }, t === 'notes' ? `Notes (${notes.length})` : `Board (${notes.length + images.length})`)
+      h('a', { class: `tab ${t === tab ? 'active' : ''}`, href: `#/project/${id}/${t}`, role: 'tab' }, t === 'notes' ? `Notes (${notes.length})` : `Board (${boardNotes.length + images.length})`)
     )
   );
 
@@ -752,40 +918,28 @@ async function projectView(id, tab = 'notes') {
     render();
   };
 
-  const addScreenshots = async () => {
-    const files = await pickImages(true);
-    for (const f of files) {
-      const blob = await resizeImage(f);
-      await db.put('images', { id: db.uid(), projectId: id, blob, createdAt: Date.now(), caption: '', organizedBy: 'manual' });
-    }
-    if (files.length) {
-      await touchProject(id);
-      toast(`Added ${files.length} image${files.length > 1 ? 's' : ''} to the board`);
-      location.hash = `#/project/${id}/board`;
-      render();
-    }
-  };
-
-  const addDrawing = async () => {
-    const draftKey = `project:${id}`;
-    const result = await openSketch({ draftKey });
-    if (!result) return;
-    await db.put('images', { id: db.uid(), projectId: id, blob: result.blob, ...(result.drawing ? { drawing: result.drawing } : {}), createdAt: Date.now(), caption: '', organizedBy: 'manual' });
-    clearSketchDraft(draftKey);
+  const showBoard = async (message) => {
     await touchProject(id);
-    toast('Drawing added to the board');
+    toast(message);
     location.hash = `#/project/${id}/board`;
     render();
+  };
+  const uploadFiles = async () => {
+    const n = await addFiles(await pickFiles(), id, { organizedBy: 'manual' });
+    if (n) await showBoard(`Added ${n} file${n > 1 ? 's' : ''} to the board`);
+  };
+  const addDrawing = async () => {
+    if (await newDrawing(id, `project:${id}`, { organizedBy: 'manual' })) await showBoard('Drawing added to the board');
   };
 
   const body =
     tab === 'board'
-      ? boardView(project, notes, images)
+      ? boardView(project, boardNotes, images)
       : h(
           'div',
           { class: 'notes' },
           notes.length
-            ? notes.sort((a, b) => b.createdAt - a.createdAt).map((n) => noteCard(n, byId, { showProject: false }))
+            ? notes.sort((a, b) => b.createdAt - a.createdAt).map((n) => noteCard(n, byId, imagesById, { showProject: false }))
             : h('p', { class: 'muted center empty' }, 'No notes yet.')
         );
 
@@ -819,7 +973,7 @@ async function projectView(id, tab = 'notes') {
             class: 'icon danger',
             'aria-label': 'Delete project',
             onclick: async () => {
-              if (!confirm(`Delete “${project.name}” with its ${notes.length} notes and ${images.length} images?`)) return;
+              if (!confirm(`Delete “${project.name}” with its ${notes.length} notes and ${images.length} attachments?`)) return;
               await deleteProject(id);
               toast('Project deleted');
               location.hash = '#/projects';
@@ -830,7 +984,7 @@ async function projectView(id, tab = 'notes') {
       )
     ),
     h('div', { class: 'project-head' }, catSelect, project.summary && h('p', { class: 'summary' }, project.summary)),
-    h('div', { class: 'row project-actions' }, h('button', { class: 'secondary', onclick: addNote }, '＋ Note'), h('button', { class: 'secondary', onclick: addScreenshots }, '🖼 Screenshots'), h('button', { class: 'secondary', onclick: addDrawing }, '✏️ Draw')),
+    h('div', { class: 'row project-actions' }, h('button', { class: 'secondary', onclick: addNote }, '＋ Note'), h('button', { class: 'secondary', onclick: uploadFiles }, '📎 Files'), h('button', { class: 'secondary', onclick: addDrawing }, '✏️ Draw')),
     tabs,
     body
   );
@@ -871,7 +1025,7 @@ function boardView(project, notes, images) {
     const store = it.type === 'image' ? 'images' : 'notes';
     const card =
       it.type === 'image'
-        ? h('div', { class: 'card card-image' }, h('img', { src: imgURL(it.rec), alt: imgLabel(it.rec), draggable: false }), it.rec.caption && h('div', { class: 'card-caption' }, it.rec.caption))
+        ? h('div', { class: 'card card-image' }, it.rec.blob && !it.rec.file ? h('img', { src: imgURL(it.rec), alt: imgLabel(it.rec), draggable: false }) : h('div', { class: 'card-file' }, it.rec.file ? '📄' : '🖼'), (it.rec.caption || it.rec.file) && h('div', { class: 'card-caption' }, imgLabel(it.rec)))
         : h('div', { class: `card card-note kind-${it.rec.kind || 'idea'}` }, it.rec.title && h('strong', {}, it.rec.title), h('div', { class: 'card-text' }, it.rec.text));
     card.style.left = `${pos.x}px`;
     card.style.top = `${pos.y}px`;
@@ -883,7 +1037,7 @@ function boardView(project, notes, images) {
     canvas.append(card);
   }
 
-  if (!items.length) canvas.append(h('p', { class: 'muted center empty' }, 'Add notes, screenshots or drawings and arrange them here.'));
+  if (!items.length) canvas.append(h('p', { class: 'muted center empty' }, 'Add notes, files or drawings and arrange them here.'));
 
   return h(
     'div',
@@ -950,13 +1104,18 @@ function openImage(image) {
     h(
       'div',
       { class: 'viewer' },
-      h('img', { src: imgURL(image), alt: imgLabel(image) }),
+      image.file
+        ? h('div', { class: 'viewer-file' }, h('span', { class: 'tile-icon' }, '📄'), h('strong', {}, image.file.name), h('span', { class: 'muted small' }, fmtSize(image.file.size)))
+        : image.blob
+          ? h('img', { src: imgURL(image), alt: imgLabel(image) })
+          : h('p', { class: 'muted' }, 'This picture has not downloaded yet.'),
       h('time', { class: 'muted small' }, fmtTime(image.createdAt)),
       image.caption && h('h3', {}, image.caption),
       image.description && h('p', {}, image.description),
       h(
         'div',
         { class: 'row' },
+        image.file && image.blob && h('button', { class: 'primary', onclick: () => openFile(image) }, 'Open or save'),
         image.drawing &&
           h(
             'button',
@@ -964,12 +1123,7 @@ function openImage(image) {
               class: 'primary',
               onclick: async () => {
                 close();
-                const result = await openSketch({ drawing: image.drawing, draftKey: image.id });
-                if (!result) return;
-                // Start from the latest copy: it may have been moved or synced meanwhile.
-                const { drawing: _, ...latest } = (await db.get('images', image.id)) || image;
-                await db.put('images', { ...latest, blob: result.blob, blobAt: Date.now(), ...(result.drawing ? { drawing: result.drawing } : {}) });
-                clearSketchDraft(image.id);
+                if (!(await editDrawing(image))) return;
                 toast('Drawing saved');
                 render();
               },
@@ -995,11 +1149,10 @@ function openImage(image) {
           {
             class: 'danger-btn',
             onclick: async () => {
-              if (!confirm('Delete this image?')) return;
-              await db.remove('images', image.id);
-              forgetURL(image.id);
+              if (!confirm(image.file ? 'Delete this file?' : 'Delete this picture?')) return;
+              await deleteImage(image.id);
               close();
-              toast('Image deleted');
+              toast('Deleted');
               render();
             },
           },
@@ -1041,11 +1194,7 @@ function openNote(note) {
           {
             class: 'danger-btn',
             onclick: async () => {
-              if (!confirm('Delete this note?')) return;
-              await db.remove('notes', note.id);
-              close();
-              toast('Note deleted');
-              render();
+              if (await askDeleteNote(note)) close();
             },
           },
           'Delete'
@@ -1070,15 +1219,16 @@ async function searchView() {
     const { projects, notes, images } = await loadAll();
     if (mine !== runId) return;
     const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
+    const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     results.replaceChildren();
-    if (!terms.length) return results.append(h('p', { class: 'muted center' }, 'Search every note, tag, project, and screenshot or drawing caption.'));
+    if (!terms.length) return results.append(h('p', { class: 'muted center' }, 'Search every note, tag, project, picture and file name.'));
     const match = (s) => terms.every((t) => s.toLowerCase().includes(t));
     const ps = projects.filter((p) => match(`${p.name} ${p.summary} ${categoryById(p.category).label}`));
     const ns = notes
       .filter((n) => n.projectId !== PENDING && match(`${n.title || ''} ${n.text} ${(n.tags || []).join(' ')} ${byId[n.projectId]?.name || ''}`))
       .sort((a, b) => b.createdAt - a.createdAt);
-    const is = images.filter((i) => match(`${imgLabel(i)} ${i.description || ''} ${(i.drawing?.items || []).map((d) => d.text || '').join(' ')}`));
+    const is = images.filter((i) => !sync.isLocalOnly(i) && match(`${imgLabel(i)} ${i.description || ''} ${(i.drawing?.items || []).map((d) => d.text || '').join(' ')}`));
     if (!ps.length && !ns.length && !is.length) return results.append(h('p', { class: 'muted center' }, 'No matches.'));
     if (ps.length)
       results.append(
@@ -1087,10 +1237,10 @@ async function searchView() {
       );
     if (is.length)
       results.append(
-        h('h2', { class: 'section-title' }, 'Screenshots and drawings'),
-        h('div', { class: 'thumbs' }, is.map((i) => h('button', { class: 'thumb', onclick: () => openImage(i) }, h('img', { src: imgURL(i), alt: i.caption || '' }))))
+        h('h2', { class: 'section-title' }, 'Pictures, drawings and files'),
+        h('div', { class: 'tiles' }, is.map((i) => tile(i)))
       );
-    if (ns.length) results.append(h('h2', { class: 'section-title' }, `Notes (${ns.length})`), ...ns.map((n) => noteCard(n, byId)));
+    if (ns.length) results.append(h('h2', { class: 'section-title' }, `Notes (${ns.length})`), ...ns.map((n) => noteCard(n, byId, imagesById)));
   };
 
   const input = h('input', { type: 'search', class: 'search', placeholder: 'wedding flowers, sage green, game boss…', value: lastQuery, oninput: (e) => run(e.target.value) });
@@ -1194,7 +1344,7 @@ function aiSection(keywordCount) {
     h(
       'p',
       { class: 'muted small' },
-      `Used to sort notes into projects, clean up dictation and read screenshots and drawings. The key is stored only on this phone and sent only to ${info.label.match(/\((.*)\)/)[1]}. Get one at ${info.keyUrl}. Each note is one small request billed to your key.`
+      `Used to sort notes into projects, clean up dictation and read pictures and drawings. The key is stored only on this phone and sent only to ${info.label.match(/\((.*)\)/)[1]}. Get one at ${info.keyUrl}. Each note is one small request billed to your key.`
     ),
     h(
       'div',
@@ -1208,9 +1358,8 @@ function aiSection(keywordCount) {
 }
 
 async function accountView() {
-  const keywordCount =
-    (await db.getAll('notes')).filter((n) => n.organizedBy === 'keywords').length +
-    (await db.getAll('images')).filter((i) => i.organizedBy === 'keywords').length;
+  const unsorted = await keywordFiled();
+  const keywordCount = unsorted.notes.length + unsorted.images.length;
   const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
   return h(
@@ -1444,6 +1593,27 @@ function authForm({ mode = localStorage.getItem('ic.authMode') || 'signup', onDo
   return wrap;
 }
 
+async function choosePhoto() {
+  const [file] = await pickFiles({ accept: 'image/*', multiple: false });
+  if (!file) return;
+  try {
+    // A small square from the middle of the picture is plenty for a circle.
+    const blob = await resizeImage(file, 1024);
+    const img = h('img', { src: URL.createObjectURL(blob) });
+    await img.decode();
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const canvas = h('canvas');
+    canvas.width = canvas.height = 256;
+    canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+    URL.revokeObjectURL(img.src);
+    await sync.setPhoto(canvas.toDataURL('image/jpeg', 0.85));
+    toast('Photo saved');
+  } catch (e) {
+    toast(`Couldn't save that photo: ${e.message || 'try another one'}`, 4000);
+  }
+  render();
+}
+
 function accountSection() {
   const available = sync.isServerAvailable();
   const account = sync.getAccount();
@@ -1459,7 +1629,7 @@ function accountSection() {
     return h(
       'section',
       { class: 'card-section' },
-      h('h2', {}, 'Your account'),
+      h('div', { class: 'profile' }, avatar(null, 'big'), h('h2', {}, 'Your account')),
       h(
         'p',
         { class: 'muted small' },
@@ -1496,8 +1666,31 @@ function accountSection() {
   return h(
     'section',
     { class: 'card-section' },
-    h('h2', {}, 'Your account'),
-    h('p', {}, 'Signed in as ', h('strong', {}, account.email)),
+    h(
+      'div',
+      { class: 'profile' },
+      h('button', { class: 'photo-btn', 'aria-label': 'Change profile photo', onclick: choosePhoto }, avatar(account, 'big')),
+      h(
+        'div',
+        { class: 'profile-text' },
+        h('h2', {}, 'Your account'),
+        h('span', { class: 'muted small profile-email' }, account.email),
+        h(
+          'div',
+          { class: 'row' },
+          h('button', { class: 'link', onclick: choosePhoto }, account.photo ? 'Change photo' : 'Add a photo'),
+          account.photo &&
+            h('button', { class: 'link', onclick: async () => {
+              try {
+                await sync.setPhoto(null);
+              } catch (e) {
+                toast(e.message, 4000);
+              }
+              render();
+            } }, 'Remove')
+        )
+      )
+    ),
     account.verified
       ? h('p', { class: 'small' }, '✓ Email confirmed')
       : h(
@@ -1658,24 +1851,27 @@ function resetView(token) {
 
 function nav(active) {
   const item = (href, icon, label, key) => h('a', { href, class: `nav-item ${active === key ? 'active' : ''}` }, h('span', { class: 'nav-icon' }, icon), h('span', {}, label));
-  return h('nav', { class: 'tabbar' }, item('#/', '🎙️', 'Capture', 'capture'), item('#/projects', '🗂️', 'Projects', 'projects'), item('#/account', '👤', 'Account', 'account'));
+  return h('nav', { class: 'tabbar' }, item('#/account', avatar(sync.getAccount()), 'Account', 'account'), item('#/', '🎙️', 'Capture', 'capture'), item('#/notes', '🗒️', 'Notes', 'notes'));
 }
 
 let renderToken = 0;
-async function render() {
+async function render({ keepScroll = false } = {}) {
   const token = ++renderToken;
   const [, route, id, tab] = (location.hash || '#/').split('/');
   let view;
   let active = 'capture';
-  if (route === 'projects') {
+  if (route === 'notes') {
+    view = await notesView();
+    active = 'notes';
+  } else if (route === 'projects') {
     view = await projectsView();
-    active = 'projects';
+    active = 'notes';
   } else if (route === 'project' && id) {
     view = await projectView(id, tab || 'notes');
-    active = 'projects';
+    active = 'notes';
   } else if (route === 'search') {
     view = await searchView();
-    active = 'projects';
+    active = 'notes';
   } else if (route === 'account' || route === 'settings') {
     // '#/settings' is the screen's old address; links to it still work.
     view = await accountView();
@@ -1698,11 +1894,13 @@ async function render() {
     view = await captureView();
   }
   if (token !== renderToken) return;
-  const scroll = route === 'project' ? window.scrollY : 0;
+  const scroll = keepScroll || route === 'project' ? window.scrollY : 0;
   app.replaceChildren(view, nav(active));
+  growDraft();
   window.scrollTo(0, scroll);
 }
 
+window.addEventListener('resize', () => growDraft());
 window.addEventListener('hashchange', () => {
   if (rec.on) stopListening();
   render();
@@ -1713,7 +1911,8 @@ resumePending();
 
 // Accounts: find out whether we're signed in, then keep notes in sync. When
 // another device's changes arrive, redraw, unless the user is typing in a form.
-sync.onAccountChange(() => {
+sync.onAccountChange((account) => {
+  app.querySelector('.tabbar .avatar')?.replaceWith(avatar(account));
   if (/^#\/(account|settings)/.test(location.hash)) {
     if (!document.activeElement?.matches('input, textarea')) render();
   } else refreshSaveStatus();

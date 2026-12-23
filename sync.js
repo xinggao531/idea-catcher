@@ -9,7 +9,8 @@
 import * as db from './db.js';
 
 const STORES = ['projects', 'notes', 'images'];
-const PENDING = '__pending'; // raw captures still being sorted; uploaded once filed
+// Raw captures still being sorted, and attachments of a note not saved yet. Uploaded once filed.
+export const isLocalOnly = (r) => r.projectId === '__pending' || r.projectId === '__draft';
 
 let account = null; // { email, verified, storage, emailConfigured }
 let serverAvailable = null; // false when the app is hosted without the server (e.g. GitHub Pages)
@@ -119,6 +120,12 @@ export async function setStorage(storage) {
   setAccount(user);
 }
 
+/** @param {string|null} photo a small JPEG data URL, or null to remove it */
+export async function setPhoto(photo) {
+  const { user } = await api('POST', '/account/photo', { photo });
+  setAccount(user);
+}
+
 export async function deleteAccount(password) {
   await api('POST', '/account/delete', { password });
   await db.clearAll();
@@ -134,7 +141,7 @@ const wire = ({ _dirty, blob, ...rest }) => rest;
 
 async function push() {
   for (const store of STORES) {
-    const dirty = (await db.dirty(store)).filter((r) => r.deleted || r.projectId !== PENDING);
+    const dirty = (await db.dirty(store)).filter((r) => r.deleted || !isLocalOnly(r));
     for (let i = 0; i < dirty.length; i += 200) {
       const batch = dirty.slice(i, i + 200);
       // Upload screenshot files before the records that point at them.
@@ -144,7 +151,7 @@ async function push() {
           const res = await fetch(`/api/images/${encodeURIComponent(r.id)}`, {
             method: 'PUT',
             credentials: 'same-origin',
-            headers: { 'Content-Type': r.blob.type || 'image/jpeg', 'X-Idea-Catcher': '1' },
+            headers: { 'Content-Type': r.file ? 'application/octet-stream' : r.blob.type || 'image/jpeg', 'X-Idea-Catcher': '1' },
             body: r.blob,
           });
           if (!res.ok) throw new Error(`Image upload failed (${res.status})`);

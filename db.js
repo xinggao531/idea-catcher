@@ -119,6 +119,12 @@ function blobToDataURL(blob) {
   });
 }
 
+// Not fetch(dataURL): the server's security policy blocks that.
+function dataURLToBlob(url) {
+  const [head, data] = url.split(',');
+  return new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: head.slice(5).split(';')[0] });
+}
+
 export async function exportAll() {
   const images = await getAll('images');
   return {
@@ -139,7 +145,7 @@ export async function importAll(data) {
   for (const n of data.notes || []) await put('notes', n);
   for (const { dataURL, ...rest } of data.images || []) {
     if (!dataURL) continue;
-    const blob = await (await fetch(dataURL)).blob();
+    const blob = dataURLToBlob(dataURL);
     await put('images', { ...rest, blob });
   }
 }

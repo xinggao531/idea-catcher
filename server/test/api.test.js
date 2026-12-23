@@ -176,6 +176,29 @@ test('export and delete account', async () => {
   assert.equal((await client()('POST', '/api/login', { email: 'bye@example.com', password: 'goodbye password' })).status, 401);
 });
 
+test('profile photo', async () => {
+  const api = client();
+  await api('POST', '/api/signup', { email: 'photo@example.com', password: 'smile for me please' });
+  const photo = 'data:image/jpeg;base64,/9j/4AAQ';
+  assert.equal((await api('POST', '/api/account/photo', { photo })).body.user.photo, photo);
+  assert.equal((await api('GET', '/api/me')).body.user.photo, photo);
+  for (const bad of ['data:image/svg+xml;base64,AAAA', 'https://example.com/a.jpg', 5, undefined, `data:image/jpeg;base64,${'A'.repeat(150_000)}`]) {
+    assert.equal((await api('POST', '/api/account/photo', { photo: bad })).status, 400);
+  }
+  assert.equal((await api('POST', '/api/account/photo', { photo: null })).body.user.photo, null);
+  assert.equal((await client()('POST', '/api/account/photo', { photo })).status, 401);
+});
+
+test('files other than pictures are only served as downloads', async () => {
+  const api = client();
+  await api('POST', '/api/signup', { email: 'files@example.com', password: 'keep my files safe' });
+  assert.equal((await api('PUT', '/api/images/f1', Buffer.from('<script>'), { 'Content-Type': 'text/html' })).status, 415);
+  assert.equal((await api('PUT', '/api/images/f1', Buffer.from('<script>'), { 'Content-Type': 'application/octet-stream' })).status, 200);
+  const res = await api('GET', '/api/images/f1');
+  assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+  assert.equal(res.headers.get('content-disposition'), 'attachment');
+});
+
 test('login is rate limited', async () => {
   const api = client();
   let last;

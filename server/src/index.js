@@ -106,6 +106,7 @@ const publicUser = (u) => ({
   verified: !!u.email_verified_at,
   storage: u.storage,
   createdAt: u.created_at,
+  photo: u.photo || null,
   emailConfigured: !!process.env.RESEND_API_KEY,
 });
 
@@ -261,6 +262,16 @@ const routes = {
     return { user: publicUser({ ...user, storage }) };
   },
 
+  'POST /api/account/photo': async ({ user, req }) => {
+    requireUser(user);
+    const { photo } = await readJson(req, 200 * 1024);
+    if (photo !== null && !(typeof photo === 'string' && photo.length <= 150_000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(photo))) {
+      throw new HttpError(400, "That photo can't be used. Try another one.");
+    }
+    db.prepare('UPDATE users SET photo = ? WHERE id = ?').run(photo, user.id);
+    return { user: publicUser({ ...user, photo }) };
+  },
+
   'GET /api/account/export': ({ user, res }) => {
     requireUser(user);
     const records = db.prepare('SELECT store, id, updated_at, data FROM records WHERE user_id = ? AND deleted = 0').all(user.id);
@@ -269,7 +280,7 @@ const routes = {
       app: 'idea-catcher',
       version: 1,
       exportedAt: new Date().toISOString(),
-      account: { email: user.email, createdAt: new Date(user.created_at).toISOString() },
+      account: { email: user.email, createdAt: new Date(user.created_at).toISOString(), photo: user.photo || null },
       projects: [],
       notes: [],
       images: [],
@@ -351,7 +362,8 @@ async function imageRoute({ req, res, user, id }) {
   requireUser(user);
   if (req.method === 'PUT') {
     const mime = String(req.headers['content-type'] || '');
-    if (!/^image\/(jpeg|png|webp|gif)$/.test(mime)) throw new HttpError(415, 'Only images can be uploaded.');
+    // Pictures keep their type; every other file arrives, and is served, as plain bytes the browser won't open.
+    if (!/^(image\/(jpeg|png|webp|gif)|application\/octet-stream)$/.test(mime)) throw new HttpError(415, 'Unsupported file type.');
     const bytes = await readBody(req, 8 * 1024 * 1024);
     db.prepare(
       'INSERT INTO image_blobs (user_id, id, mime, bytes) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, id) DO UPDATE SET mime = excluded.mime, bytes = excluded.bytes'
@@ -361,7 +373,11 @@ async function imageRoute({ req, res, user, id }) {
   if (req.method === 'GET') {
     const row = db.prepare('SELECT mime, bytes FROM image_blobs WHERE user_id = ? AND id = ?').get(user.id, id);
     if (!row) throw new HttpError(404, 'Not found.');
-    return send(res, 200, Buffer.from(row.bytes), { 'Content-Type': row.mime, 'Cache-Control': 'private, max-age=31536000, immutable' });
+    return send(res, 200, Buffer.from(row.bytes), {
+      'Content-Type': row.mime,
+      'Cache-Control': 'private, max-age=31536000, immutable',
+      ...(row.mime.startsWith('image/') ? {} : { 'Content-Disposition': 'attachment' }),
+    });
   }
   throw new HttpError(405, 'Method not allowed.');
 }
