@@ -509,7 +509,13 @@ function stopListening() {
 
 // ---------- views ----------
 
-const accountLink = () => h('a', { class: 'account-link', href: '#/account', 'aria-label': 'Account' }, avatar(sync.getAccount()));
+// Guests see "Log in" where the profile photo goes. Both open the Account screen,
+// which also holds the settings. A copy without a server has nothing to log in to.
+const accountLink = () => {
+  const account = sync.getAccount();
+  if (account || sync.isServerAvailable() === false) return h('a', { class: 'account-link', href: '#/account', 'aria-label': 'Account' }, avatar(account));
+  return h('a', { class: 'account-link log-in', href: '#/account', onclick: () => localStorage.setItem('ic.authMode', 'signin') }, 'Log in');
+};
 
 function header(title, back, ...right) {
   return h('header', { class: 'top' }, h('a', { class: 'icon', href: back, 'aria-label': 'Back' }, '‹'), h('h1', {}, title), h('div', { class: 'top-actions' }, ...right));
@@ -555,7 +561,7 @@ function guestCard() {
         'div',
         { class: 'save-actions' },
         h('button', { class: 'primary', onclick: () => openAuth('signup') }, 'Sign up free'),
-        h('button', { class: 'secondary', onclick: () => openAuth('signin') }, 'Sign in')
+        h('button', { class: 'secondary', onclick: () => openAuth('signin') }, 'Log in')
       )
   );
 }
@@ -1779,7 +1785,7 @@ function authForm({ mode = localStorage.getItem('ic.authMode') || 'signup', onDo
       minlength: mode === 'signup' ? '10' : null,
     });
     const error = h('p', { class: 'form-error', role: 'alert' });
-    const button = h('button', { class: 'primary', type: 'submit' }, mode === 'signup' ? 'Create account' : 'Sign in');
+    const button = h('button', { class: 'primary', type: 'submit' }, mode === 'signup' ? 'Create account' : 'Log in');
     const switchMode = (m) => {
       mode = m;
       localStorage.setItem('ic.authMode', m);
@@ -1790,7 +1796,7 @@ function authForm({ mode = localStorage.getItem('ic.authMode') || 'signup', onDo
         'div',
         { class: 'tabs', role: 'tablist' },
         h('button', { type: 'button', class: `tab ${mode === 'signup' ? 'active' : ''}`, onclick: () => switchMode('signup') }, 'Create account'),
-        h('button', { type: 'button', class: `tab ${mode === 'signin' ? 'active' : ''}`, onclick: () => switchMode('signin') }, 'Sign in')
+        h('button', { type: 'button', class: `tab ${mode === 'signin' ? 'active' : ''}`, onclick: () => switchMode('signin') }, 'Log in')
       ),
       h(
         'form',
@@ -2141,7 +2147,7 @@ async function render({ keepScroll = false, scrollTo } = {}) {
   const newNote = ['notes', 'projects', 'project', 'search'].includes(route) && h('a', { class: 'new-note', href: '#/', 'aria-label': 'New note' }, '＋');
   app.replaceChildren(...[view, newNote].filter(Boolean));
   // The account may have loaded while this screen was being built.
-  app.querySelector('.account-link .avatar')?.replaceWith(avatar(sync.getAccount()));
+  app.querySelector('.account-link')?.replaceWith(accountLink());
   refreshSaveStatus();
   if (capturing) showDrafts();
   window.scrollTo(0, scroll);
@@ -2167,8 +2173,8 @@ resumePending();
 
 // Accounts: find out whether we're signed in, then keep notes in sync. When
 // another device's changes arrive, redraw, unless the user is typing in a form.
-sync.onAccountChange((account) => {
-  app.querySelector('.account-link .avatar')?.replaceWith(avatar(account));
+sync.onAccountChange(() => {
+  app.querySelector('.account-link')?.replaceWith(accountLink());
   if (/^#\/(account|settings)/.test(location.hash)) {
     if (!document.activeElement?.matches('input, textarea')) render();
   } else refreshSaveStatus();

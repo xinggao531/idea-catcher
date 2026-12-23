@@ -127,7 +127,7 @@ body.camera { background: #000; }
 .cam-brand { display: flex; align-items: center; gap: 12px; min-height: 48px; }
 .logo { display: block; height: 46px; width: auto; }
 /* leaves room for Sign up, or the timer, and the account picture */
-.wordmark { display: block; flex: none; width: min(232px, 100vw - 164px); height: auto; }
+.wordmark { display: block; flex: none; width: min(232px, 100vw - 184px); height: auto; }
 .sign-up { min-height: 44px; padding: 0 8px; font-size: 15px; font-weight: 600; color: #ffd60a; white-space: nowrap; }
 .rec-time {
   margin-left: auto;
@@ -213,6 +213,8 @@ body.camera { background: #000; }
 .search-box input::-webkit-search-cancel-button { display: none; }
 .search-box .icon { font-size: 15px; }
 .account-link { display: grid; place-items: center; width: 44px; height: 44px; flex: none; }
+.account-link.log-in { width: auto; padding: 0 8px; font-size: 15px; font-weight: 600; white-space: nowrap; color: var(--accent); }
+.capture .account-link.log-in { color: #fff; }
 
 @media (prefers-reduced-motion: reduce) { .notes-thumb.sorting, .notes-thumb.pop { animation: none; } }
 
