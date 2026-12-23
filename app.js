@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import * as sync from './sync.js';
 import { openSketch, clearSketchDraft } from './sketch.js';
-import { avatar } from './avatar.js';
+import { TRAINS, avatar, photoOf } from './avatar.js';
 import { logo, train } from './train.js';
 import { CATEGORIES, KINDS, categoryById, organizeOffline } from './ai.js';
 import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, setKey, setModel, setProvider, suggestModel } from './ai.js';
@@ -1848,7 +1848,41 @@ function authForm({ mode = localStorage.getItem('ic.authMode') || 'signup', onDo
   return wrap;
 }
 
-async function choosePhoto() {
+function choosePhoto() {
+  const current = photoOf(sync.getAccount());
+  overlay((close) => {
+    const pick = async (src, tile) => {
+      tile.closest('.train-grid').inert = true;
+      try {
+        await sync.setPhoto(src);
+        toast('Photo saved');
+        close();
+        render();
+      } catch (e) {
+        tile.closest('.train-grid').inert = false;
+        toast(`Couldn't save that: ${e.message || e}`, 4000);
+      }
+    };
+    return h(
+      'div',
+      { class: 'viewer' },
+      h('h3', {}, 'Choose your profile photo'),
+      h(
+        'div',
+        { class: 'train-grid' },
+        TRAINS.map(({ name, src }) =>
+          h('button', { type: 'button', class: 'train-pick', 'aria-label': `${name} train`, 'aria-pressed': String(src === current), onclick: (e) => pick(src, e.currentTarget) }, h('img', { src, alt: '' }))
+        )
+      ),
+      h('button', { class: 'secondary', type: 'button', onclick: () => {
+        close();
+        uploadPhoto();
+      } }, 'Use my own photo')
+    );
+  });
+}
+
+async function uploadPhoto() {
   const [file] = await pickFiles({ accept: 'image/*', multiple: false });
   if (!file) return;
   try {
@@ -1932,8 +1966,8 @@ function accountSection() {
         h(
           'div',
           { class: 'row' },
-          h('button', { class: 'link', onclick: choosePhoto }, account.photo ? 'Change photo' : 'Add a photo'),
-          account.photo &&
+          h('button', { class: 'link', onclick: choosePhoto }, 'Change photo'),
+          account.photo?.startsWith('data:') &&
             h('button', { class: 'link', onclick: async () => {
               try {
                 await sync.setPhoto(null);

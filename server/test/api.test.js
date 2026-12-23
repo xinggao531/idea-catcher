@@ -185,6 +185,11 @@ test('profile photo', async () => {
   for (const bad of ['data:image/svg+xml;base64,AAAA', 'https://example.com/a.jpg', 5, undefined, `data:image/jpeg;base64,${'A'.repeat(150_000)}`]) {
     assert.equal((await api('POST', '/api/account/photo', { photo: bad })).status, 400);
   }
+  const train = 'icons/train-9.png';
+  assert.equal((await api('POST', '/api/account/photo', { photo: train })).body.user.photo, train);
+  for (const bad of ['icons/train-10.png', 'icons/train-0.png', '/icons/train-1.png', 'icons/train-1.png?x', 'https://example.com/icons/train-1.png', 'icons/../train-1.png']) {
+    assert.equal((await api('POST', '/api/account/photo', { photo: bad })).status, 400);
+  }
   assert.equal((await api('POST', '/api/account/photo', { photo: null })).body.user.photo, null);
   assert.equal((await client()('POST', '/api/account/photo', { photo })).status, 401);
 });
