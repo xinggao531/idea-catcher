@@ -9,8 +9,9 @@
 import * as db from './db.js';
 
 const STORES = ['projects', 'notes', 'images'];
-// Raw captures still being sorted, and attachments of a note not saved yet. Uploaded once filed.
-export const isLocalOnly = (r) => r.projectId === '__pending' || r.projectId === '__draft';
+// Raw captures still being sorted (__pending) and attachments not saved yet (__draft, __edit:…).
+// Uploaded once they belong to a real project.
+export const isLocalOnly = (r) => String(r.projectId).startsWith('__');
 
 let account = null; // { email, verified, storage, emailConfigured }
 let serverAvailable = null; // false when the app is hosted without the server (e.g. GitHub Pages)

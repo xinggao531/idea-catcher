@@ -7,6 +7,7 @@ import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, o
 
 const PENDING = '__pending'; // saved, being sorted
 const DRAFT = '__draft'; // attached to the note being written
+const stagedFor = (noteId) => `__edit:${noteId}`; // added while editing a note, not saved yet
 const MAX_FILE = 8 * 1024 * 1024; // the server's limit
 const app = document.getElementById('app');
 
@@ -185,9 +186,28 @@ async function askDeleteNote(note) {
   if (!confirm(attached.length ? `Delete this note and its ${attached.length === 1 ? 'attachment' : `${attached.length} attachments`}?` : 'Delete this note?')) return false;
   await db.remove('notes', note.id);
   for (const i of attached) await deleteImageOnly(i.id);
+  await discardEdit(note.id);
   toast('Note deleted');
   render();
   return true;
+}
+
+// Unsaved edits, by note id: { title, text, removed: [image ids] }.
+function readEdits() {
+  try {
+    return JSON.parse(localStorage.getItem('ic.edits')) || {};
+  } catch {
+    return {};
+  }
+}
+function keepEdit(id, edit) {
+  const { [id]: _, ...rest } = readEdits();
+  localStorage.setItem('ic.edits', JSON.stringify(edit ? { ...rest, [id]: edit } : rest));
+}
+async function discardEdit(id) {
+  keepEdit(id, null);
+  clearSketchDraft(`edit:${id}`);
+  for (const i of await db.byProject('images', stagedFor(id))) await deleteImageOnly(i.id);
 }
 
 async function deleteImageOnly(id) {
@@ -422,6 +442,7 @@ function startListening(textarea, onChange) {
     r.onend = () => {
       rec.finalText += rec.interim ? rec.interim + ' ' : '';
       rec.interim = '';
+      if (!rec.on) rec.settled?.();
       if (rec.on) {
         try {
           begin();
@@ -446,6 +467,11 @@ function startListening(textarea, onChange) {
 
 function stopListening() {
   rec.on = false;
+  // The last words can arrive a moment after stopping.
+  rec.settling = new Promise((resolve) => {
+    rec.settled = resolve;
+    setTimeout(resolve, 600);
+  });
   try {
     rec.recognizer?.stop();
   } catch {}
@@ -533,7 +559,7 @@ function savePill({ icon, short, detail, canSignUp }) {
 let statusRun = 0;
 async function refreshSaveStatus() {
   const mine = ++statusRun;
-  const labels = [...app.querySelectorAll('[data-note]')];
+  const labels = [...app.querySelectorAll('.saved-label')];
   const [state, notes] = await Promise.all([savingState(), Promise.all(labels.map((el) => db.get('notes', el.dataset.note)))]);
   if (mine !== statusRun) return;
   app.querySelector('.save-status')?.replaceWith(saveCard(state));
@@ -567,7 +593,13 @@ function noteCard(note, projectsById, imagesById, { showProject = true } = {}) {
   );
   return h(
     'article',
-    { class: `note kind-${note.kind || 'idea'}` },
+    {
+      class: `note kind-${note.kind || 'idea'}`,
+      onclick: (e) => {
+        if (!e.target.closest('a, button, select') && !String(getSelection())) location.hash = `#/note/${note.id}`;
+      },
+    },
+    h('a', { class: 'note-open', href: `#/note/${note.id}`, 'aria-label': `Edit ${note.title || 'note'}` },
     h(
       'div',
       { class: 'note-meta' },
@@ -575,7 +607,8 @@ function noteCard(note, projectsById, imagesById, { showProject = true } = {}) {
       h('span', { class: 'kind' }, KIND_LABEL[note.kind] || KIND_LABEL.idea)
     ),
     note.title && h('h3', {}, note.title),
-    note.text && h('p', { class: 'note-text' }, note.text),
+    note.text && h('p', { class: 'note-text' }, note.text)
+    ),
     attachments.length ? h('div', { class: 'tiles' }, attachments.map((i) => tile(i))) : null,
     note.tags?.length ? h('div', { class: 'tags' }, note.tags.map((t) => h('span', { class: 'tag' }, `#${t}`))) : null,
     savedLabel(note),
@@ -606,12 +639,16 @@ function noteCard(note, projectsById, imagesById, { showProject = true } = {}) {
 // Redraws the attachments of the note being written, wherever the screen is now.
 async function showDrafts(box = app.querySelector('.draft-tiles')) {
   if (!box) return;
-  const drafts = (await db.byProject('images', DRAFT)).sort((a, b) => a.createdAt - b.createdAt);
+  const noteId = box.dataset.note;
+  const note = noteId && (await db.get('notes', noteId));
+  const removed = (noteId && readEdits()[noteId]?.removed) || [];
+  const added = (await db.byProject('images', noteId ? stagedFor(noteId) : DRAFT)).sort((a, b) => a.createdAt - b.createdAt);
+  const drafts = [...(note ? await attachmentsOf(note) : []).filter((i) => !removed.includes(i.id)), ...added];
   box.replaceChildren(
     ...drafts.map((image) =>
       h(
         'div',
-        { class: 'draft-tile' },
+        { class: `draft-tile ${noteId && added.includes(image) ? 'added' : ''}` },
         tile(image, async () => {
           if (!image.drawing) return openImage(image);
           await editDrawing(image);
@@ -625,7 +662,11 @@ async function showDrafts(box = app.querySelector('.draft-tiles')) {
             'aria-label': `Remove ${image.file ? 'file' : image.drawing ? 'drawing' : 'picture'}`,
             onclick: async () => {
               if (image.drawing && !confirm('Remove this drawing?')) return;
-              await deleteImageOnly(image.id);
+              if (noteId && !added.includes(image)) {
+                // Part of the saved note: only gone once the edit is saved.
+                const edit = readEdits()[noteId] || app.querySelector('.capture').readEdit();
+                keepEdit(noteId, { ...edit, removed: [...(edit.removed || []), image.id] });
+              } else await deleteImageOnly(image.id);
               showDrafts();
             },
           },
@@ -656,7 +697,7 @@ async function newDrawing(projectId, draftKey, extra = {}) {
   return true;
 }
 
-function plusMenu() {
+function plusMenu(projectId, sketchKey) {
   const wrap = h('div', { class: 'plus-wrap' });
   const plus = h('button', { class: 'plus', type: 'button', 'aria-label': 'Add to this note', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => toggle() }, '＋');
   let menu = null;
@@ -682,11 +723,11 @@ function plusMenu() {
       'div',
       { class: 'plus-menu', role: 'menu' },
       item('📎', 'Upload files', async () => {
-        await addFiles(await pickFiles(), DRAFT);
+        await addFiles(await pickFiles(), projectId);
         showDrafts();
       }),
       item('✏️', 'Draw', async () => {
-        if (await newDrawing(DRAFT, 'capture')) showDrafts();
+        if (await newDrawing(projectId, sketchKey)) showDrafts();
       })
     );
     wrap.append(menu);
@@ -697,13 +738,12 @@ function plusMenu() {
   return wrap;
 }
 
-// Save is offered as soon as there is something to save; while recording, the
-// record button does it.
+// Save is offered once there is something (new) to save and the recording is over.
 function updateSaveButton() {
   const screen = app.querySelector('.capture');
   if (!screen) return;
   const something = screen.querySelector('.draft').value.trim() || screen.querySelector('.draft-tile');
-  screen.querySelector('.save-note').hidden = rec.on || !something;
+  screen.querySelector('.save-note').hidden = rec.on || !something || (!!screen.dataset.note && !screen.isChanged());
 }
 
 /** Like the camera's photo thumbnail: the latest note, and the way to all of them. */
@@ -730,7 +770,7 @@ function fitCapture() {
   const screen = app.querySelector('.capture');
   const view = window.visualViewport;
   if (!screen || !view) return;
-  const typing = document.activeElement?.classList.contains('draft') && window.innerHeight - view.height > 120;
+  const typing = document.activeElement?.matches('.draft, .draft-title') && window.innerHeight - view.height > 120;
   screen.classList.toggle('typing', typing);
   screen.style.height = typing ? `${view.height}px` : '';
   screen.style.transform = typing ? `translateY(${view.offsetTop}px)` : '';
@@ -738,23 +778,45 @@ function fitCapture() {
 
 let saving = false; // a double tap must not save twice
 
-/** Laid out like the iPhone camera: canvas for the viewfinder, record for the shutter. */
-async function captureView() {
+const autoTitle = (text) => organizeOffline({ text, projects: [] })[0].title;
+
+/**
+ * Laid out like the iPhone camera: canvas for the viewfinder, record for the shutter.
+ * With a note, the same screen edits it.
+ */
+async function captureView(note) {
+  const id = note?.id;
+  const kept = id && readEdits()[id];
+  // A title made from the note's first words isn't shown as one; it follows the text.
+  const ownTitle = note && note.title && !(note.wordless && note.organizedBy === 'keywords') && note.title !== autoTitle(note.text) ? note.title : '';
+  const base = { title: ownTitle, text: note?.text || '' };
+
   const placeholder = SR ? 'Tap the red button and talk, or tap here to type.' : 'Tap here to type, or use the 🎤 on your keyboard to dictate.';
+  const keep = () => {
+    if (!id) localStorage.setItem('ic.draft', textarea.value);
+    else keepEdit(id, readEdit());
+    updateSaveButton();
+  };
   const textarea = h('textarea', {
     class: 'draft',
     'aria-label': 'Note',
     placeholder,
-    value: localStorage.getItem('ic.draft') || '',
+    value: id ? (kept || base).text : localStorage.getItem('ic.draft') || '',
     oninput: () => {
-      localStorage.setItem('ic.draft', textarea.value);
-      updateSaveButton();
+      if (!rec.on && rec.recognizer) rec.recognizer.onresult = null; // late words must not undo typing
+      keep();
     },
     onfocus: fitCapture,
     onblur: fitCapture,
   });
-  const draftTiles = h('div', { class: 'tiles draft-tiles' });
-  const mic = h('button', { class: 'shutter', type: 'button', 'aria-label': 'Record a note' }, h('span', {}));
+  const title = id && h('input', { type: 'text', class: 'draft-title', 'aria-label': 'Title', placeholder: 'Title', value: (kept || base).title, oninput: keep, onfocus: fitCapture, onblur: fitCapture });
+  const readEdit = () => ({ title: title.value, text: textarea.value, removed: readEdits()[id]?.removed || [] });
+  const isChanged = () => {
+    const now = readEdit();
+    return now.title.trim() !== base.title || now.text.trim() !== base.text.trim() || now.removed.length > 0 || !!screen.querySelector('.draft-tile.added');
+  };
+  const draftTiles = h('div', { class: 'tiles draft-tiles', 'data-note': id });
+  const mic = h('button', { class: 'shutter', type: 'button', 'aria-label': 'Record' }, h('span', {}));
   const timer = h('span', { class: 'rec-time', role: 'timer', hidden: true });
   const hint = h('span', { class: 'rec-hint', role: 'status' });
 
@@ -763,7 +825,14 @@ async function captureView() {
     saving = true;
     let filed;
     try {
+      await rec.settling;
+      if (rec.recognizer) rec.recognizer.onresult = null;
       const text = textarea.value.trim();
+      if (id) {
+        await saveEdit(id, title.value.trim(), text);
+        location.hash = editBack;
+        return;
+      }
       const attachments = (await db.byProject('images', DRAFT)).sort((a, b) => a.createdAt - b.createdAt);
       if (!text && !attachments.length) return toast('Nothing to save yet.');
       textarea.value = '';
@@ -772,6 +841,8 @@ async function captureView() {
       updateSaveButton();
       toast(hasKey() ? 'Saved — sorting it out…' : 'Saved');
       filed = capture(text, attachments);
+    } catch (e) {
+      toast(`Couldn't save: ${e.message || e}`, 4000);
     } finally {
       saving = false;
     }
@@ -780,10 +851,11 @@ async function captureView() {
 
   let ticking;
   const setListeningUI = (on) => {
+    screen.classList.toggle('recording', on);
     mic.classList.toggle('on', on);
-    mic.setAttribute('aria-label', on ? 'Stop and save' : 'Record a note');
+    mic.setAttribute('aria-label', on ? 'Stop recording' : 'Record');
     textarea.placeholder = on ? 'Listening…' : placeholder;
-    hint.textContent = on ? 'Listening… tap ■ when you’re done' : '';
+    hint.textContent = on ? 'Listening… tap ■ to stop' : '';
     timer.hidden = !on;
     clearInterval(ticking);
     updateSaveButton();
@@ -798,34 +870,101 @@ async function captureView() {
     ticking = setInterval(tick, 1000);
   };
 
+  // Stopping doesn't save: there may be more to say, type or attach.
   mic.addEventListener('click', () => {
     if (rec.on) {
       stopListening();
       setListeningUI(false);
-      // Give the recognizer a moment to deliver the last words.
-      setTimeout(() => {
-        if (localStorage.getItem('ic.autosave') !== 'off') save();
-      }, 600);
     } else if (startListening(textarea, (t, stopped) => {
       textarea.value = t;
-      localStorage.setItem('ic.draft', t);
       textarea.scrollTop = textarea.scrollHeight;
+      keep();
       if (stopped) setListeningUI(false);
-      else updateSaveButton();
     })) {
-      textarea.blur(); // puts the keyboard away
+      document.activeElement?.blur(); // puts the keyboard away
       setListeningUI(true);
       navigator.vibrate?.(20);
     }
   });
 
-  return h(
+  const leave = async (e) => {
+    e.preventDefault();
+    if (isChanged() && !confirm('Discard your changes to this note?')) return;
+    await discardEdit(id);
+    location.hash = editBack;
+  };
+  const remove = async () => {
+    const latest = (await db.get('notes', id)) || note;
+    if (await askDeleteNote(latest)) location.hash = editBack;
+  };
+  const thumb = await notesThumb();
+
+  const screen = h(
     'main',
-    { class: 'capture' },
-    h('div', { class: 'cam-top' }, savePill(await savingState()), timer, accountLink()),
-    h('section', { class: 'canvas', 'aria-label': 'New note' }, textarea, draftTiles, h('div', { class: 'cam-strip' }, hint, h('button', { class: 'save-note', type: 'button', hidden: true, onclick: save }, 'Save note'))),
-    h('div', { class: 'cam-bar' }, await notesThumb(), mic, plusMenu())
+    { class: 'capture', 'data-note': id || '' },
+    h(
+      'div',
+      { class: 'cam-top' },
+      id ? h('button', { class: 'cam-back', type: 'button', onclick: leave }, h('span', { 'aria-hidden': 'true' }, '‹'), 'Notes') : savePill(await savingState()),
+      timer,
+      accountLink()
+    ),
+    h(
+      'section',
+      { class: 'canvas', 'aria-label': id ? 'Edit note' : 'New note' },
+      title,
+      textarea,
+      draftTiles,
+      h(
+        'div',
+        { class: 'cam-strip' },
+        id &&
+          h(
+            'div',
+            { class: 'edit-tools' },
+            h('button', { class: 'icon danger', type: 'button', 'aria-label': 'Delete note', onclick: remove }, '🗑'),
+            note.raw && note.raw !== note.text && h('button', { class: 'link', type: 'button', onclick: () => overlay(() => h('div', { class: 'viewer' }, h('h3', {}, 'What you said'), h('p', { class: 'note-text' }, note.raw))) }, 'What you said')
+          ),
+        hint,
+        h('button', { class: 'save-note', type: 'button', hidden: true, onclick: save }, 'Save note')
+      )
+    ),
+    h('div', { class: 'cam-bar' }, thumb, mic, plusMenu(id ? stagedFor(id) : DRAFT, id ? `edit:${id}` : 'capture'))
   );
+  Object.assign(screen, { readEdit, isChanged });
+  return screen;
+}
+
+let editBack = '#/notes'; // the list the note was opened from
+
+async function saveEdit(id, title, text) {
+  const added = (await db.byProject('images', stagedFor(id))).sort((a, b) => a.createdAt - b.createdAt);
+  const note = await db.get('notes', id);
+  if (!note) {
+    // Deleted on another device meanwhile: keep the words as a new note.
+    keepEdit(id, null);
+    toast('Saved as a new note');
+    capture([title, text].filter(Boolean).join('\n'), added);
+    return;
+  }
+  const removed = readEdits()[id]?.removed || [];
+  const { imageId: _, wordless: __, ...rest } = note;
+  const imageIds = [...attachmentIds(note).filter((x) => !removed.includes(x)), ...added.map((i) => i.id)];
+  const newTitle = title || (text && note.title ? autoTitle(text) : note.title);
+  await db.put('notes', {
+    ...rest,
+    title: newTitle,
+    text,
+    // Notes waiting to be sorted again with AI are sorted from `raw`.
+    ...(note.organizedBy === 'keywords' ? { raw: text } : {}),
+    imageIds,
+    ...(!text && imageIds.length ? { wordless: true } : {}),
+  });
+  for (const i of added) await db.put('images', { ...i, projectId: note.projectId, caption: i.file ? i.caption : newTitle, organizedBy: note.organizedBy });
+  for (const x of removed) await deleteImageOnly(x);
+  await discardEdit(id);
+  await touchProject(note.projectId);
+  toast('Saved');
 }
 
 // The Notes screen: every note, newest first, or grouped into projects.
@@ -836,6 +975,58 @@ const notesTabs = (tab) =>
     [['notes', 'All notes'], ['projects', 'By project']].map(([id, label]) => h('a', { class: `tab ${id === tab ? 'active' : ''}`, href: `#/${id}`, role: 'tab', 'aria-selected': String(id === tab) }, label))
   );
 
+// Search opens inside the Notes header, growing to the left over the title.
+const search = { open: false, q: '' };
+
+function searchable(header, ...list) {
+  const title = header.querySelector('h1');
+  const results = h('div', { class: 'notes search-results' });
+  const normal = h('div', {}, ...list);
+  const run = searchInto(results);
+  const update = () => {
+    const active = search.open && !!search.q.trim();
+    normal.hidden = active;
+    results.hidden = !active;
+    run(active ? search.q : '');
+  };
+  const input = h('input', {
+    type: 'search',
+    'aria-label': 'Search notes',
+    placeholder: 'Search',
+    enterkeyhint: 'search',
+    value: search.q,
+    oninput: () => {
+      search.q = input.value;
+      update();
+    },
+    onkeydown: (e) => {
+      if (e.key === 'Escape') toggle(false);
+      if (e.key === 'Enter') input.blur(); // puts the keyboard away
+    },
+  });
+  const button = h('button', { class: 'icon', type: 'button', onclick: () => toggle(!search.open) });
+  const box = h('div', { class: 'search-box', role: 'search' }, input, button);
+  const show = () => {
+    header.classList.toggle('searching', search.open);
+    input.tabIndex = search.open ? 0 : -1;
+    button.textContent = search.open ? '✕' : '🔍';
+    button.setAttribute('aria-label', search.open ? 'Close search' : 'Search');
+    button.setAttribute('aria-expanded', String(search.open));
+  };
+  const toggle = (open) => {
+    search.open = open;
+    if (!open) search.q = input.value = '';
+    show();
+    update();
+    if (open) input.focus(); // right away, or the iPhone keyboard stays closed
+    else input.blur();
+  };
+  title.after(box);
+  show();
+  update();
+  return h('main', { class: 'view' }, header, normal, results);
+}
+
 let notesShown = 50;
 async function notesView() {
   const { projects, notes, images } = await loadAll();
@@ -843,10 +1034,8 @@ async function notesView() {
   const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
   const pendingCount = notes.filter((n) => n.projectId === PENDING).length;
   const all = notes.filter((n) => n.projectId !== PENDING).sort((a, b) => b.createdAt - a.createdAt);
-  return h(
-    'main',
-    { class: 'view' },
-    header('Notes', '#/', h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍'), accountLink()),
+  return searchable(
+    header('Notes', '#/', accountLink()),
     notesTabs('notes'),
     saveCard(await savingState()),
     !hasKey() && h('a', { class: 'banner', href: '#/account' }, 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
@@ -900,13 +1089,10 @@ async function projectsView() {
     return h('section', {}, h('h2', { class: 'section-title' }, group), blocks.length ? blocks : h('p', { class: 'muted' }, 'Nothing here yet.'));
   });
 
-  return h(
-    'main',
-    { class: 'view' },
+  return searchable(
     header(
       'Notes',
       '#/',
-      h('a', { class: 'icon', href: '#/search', 'aria-label': 'Search' }, '🔍'),
       h(
         'button',
         {
@@ -1082,7 +1268,7 @@ function boardView(project, notes, images) {
     makeDraggable(card, async (x, y) => {
       it.rec.board = { x, y };
       await db.put(store, it.rec);
-    }, () => (it.type === 'image' ? openImage(it.rec) : openNote(it.rec)));
+    }, () => (it.type === 'image' ? openImage(it.rec) : (location.hash = `#/note/${it.rec.id}`)));
     canvas.append(card);
   }
 
@@ -1212,58 +1398,12 @@ function openImage(image) {
   );
 }
 
-function openNote(note) {
-  overlay((close) =>
-    h(
-      'div',
-      { class: 'viewer' },
-      h('time', { class: 'muted small' }, fmtTime(note.createdAt)),
-      note.title && h('h3', {}, note.title),
-      h('p', { class: 'note-text' }, note.text),
-      note.raw && note.raw !== note.text && h('details', {}, h('summary', {}, 'What you said'), h('p', { class: 'muted' }, note.raw)),
-      h(
-        'div',
-        { class: 'row' },
-        h(
-          'button',
-          {
-            class: 'secondary',
-            onclick: async () => {
-              const text = prompt('Edit note', note.text);
-              if (text == null) return;
-              await db.put('notes', { ...note, text });
-              close();
-              render();
-            },
-          },
-          'Edit'
-        ),
-        h(
-          'button',
-          {
-            class: 'danger-btn',
-            onclick: async () => {
-              if (await askDeleteNote(note)) close();
-            },
-          },
-          'Delete'
-        )
-      )
-    )
-  );
-}
-
-// ---------- search ----------
-
-let lastQuery = '';
-
-async function searchView() {
-  const results = h('div', { class: 'notes' });
+// Returns a function that searches everything and shows the matches in `results`.
+function searchInto(results) {
   let runId = 0;
 
   // Reads fresh data on every search, so notes synced from other devices show up.
-  const run = async (q) => {
-    lastQuery = q;
+  return async (q) => {
     const mine = ++runId;
     const { projects, notes, images } = await loadAll();
     if (mine !== runId) return;
@@ -1271,7 +1411,7 @@ async function searchView() {
     const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     results.replaceChildren();
-    if (!terms.length) return results.append(h('p', { class: 'muted center' }, 'Search every note, tag, project, picture and file name.'));
+    if (!terms.length) return;
     const match = (s) => terms.every((t) => s.toLowerCase().includes(t));
     const ps = projects.filter((p) => match(`${p.name} ${p.summary} ${categoryById(p.category).label}`));
     const ns = notes
@@ -1291,11 +1431,6 @@ async function searchView() {
       );
     if (ns.length) results.append(h('h2', { class: 'section-title' }, `Notes (${ns.length})`), ...ns.map((n) => noteCard(n, byId, imagesById)));
   };
-
-  const input = h('input', { type: 'search', class: 'search', placeholder: 'wedding flowers, sage green, game boss…', value: lastQuery, oninput: (e) => run(e.target.value) });
-  run(lastQuery);
-  setTimeout(() => input.focus(), 50);
-  return h('main', { class: 'view' }, header('Search', '#/notes', accountLink()), input, results);
 }
 
 // ---------- settings (shown on the Account screen) ----------
@@ -1422,16 +1557,6 @@ async function accountView() {
       'section',
       { class: 'card-section' },
       h('h2', {}, 'Voice'),
-      h(
-        'label',
-        { class: 'toggle' },
-        h('input', {
-          type: 'checkbox',
-          checked: localStorage.getItem('ic.autosave') !== 'off',
-          onchange: (e) => localStorage.setItem('ic.autosave', e.target.checked ? 'on' : 'off'),
-        }),
-        ' Save as soon as I tap stop'
-      ),
       h('label', { class: 'small muted' }, 'Speech language (e.g. en-US, zh-CN)'),
       h('input', {
         type: 'text',
@@ -1901,7 +2026,7 @@ function resetView(token) {
 let accountBack = '#/'; // Account opens from several screens; go back to the right one
 
 let renderToken = 0;
-async function render({ keepScroll = false } = {}) {
+async function render({ keepScroll = false, scrollTo } = {}) {
   const token = ++renderToken;
   const [, route, id, tab] = (location.hash || '#/').split('/');
   let view;
@@ -1912,7 +2037,9 @@ async function render({ keepScroll = false } = {}) {
   } else if (route === 'project' && id) {
     view = await projectView(id, tab || 'notes');
   } else if (route === 'search') {
-    view = await searchView();
+    // Old address of the search screen, now part of Notes.
+    search.open = true;
+    view = await notesView();
   } else if (route === 'account' || route === 'settings') {
     // '#/settings' is the screen's old address; links to it still work.
     view = await accountView();
@@ -1922,15 +2049,21 @@ async function render({ keepScroll = false } = {}) {
     view = resetView(id);
   } else {
     // Rebuilding the screen would interrupt typing or recording.
-    if (app.querySelector('.capture')) return refreshCapture();
-    view = await captureView();
+    const noteId = (route === 'note' && id) || '';
+    if (app.querySelector('.capture')?.dataset.note === noteId) return refreshCapture();
+    const note = noteId && (await db.get('notes', noteId));
+    if (noteId && !note) {
+      location.replace('#/notes');
+      return;
+    }
+    view = await captureView(note || undefined);
   }
   if (token !== renderToken) return;
-  const scroll = keepScroll || route === 'project' ? window.scrollY : 0;
+  const scroll = scrollTo ?? (keepScroll || route === 'project' ? window.scrollY : 0);
   const capturing = view.classList.contains('capture');
   document.body.classList.toggle('camera', capturing);
   for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = capturing ? '#000000' : meta.media.includes('dark') ? '#16141a' : '#f7f3ec';
-  const newNote = ['notes', 'projects', 'project', 'search'].includes(route) && h('a', { class: 'new-note', href: '#/', 'aria-label': 'New note' }, h('span', {}));
+  const newNote = ['notes', 'projects', 'project', 'search'].includes(route) && h('a', { class: 'new-note', href: '#/', 'aria-label': 'New note' }, '＋');
   app.replaceChildren(...[view, newNote].filter(Boolean));
   // The account may have loaded while this screen was being built.
   app.querySelector('.account-link .avatar')?.replaceWith(avatar(sync.getAccount()));
@@ -1941,11 +2074,17 @@ async function render({ keepScroll = false } = {}) {
 
 window.visualViewport?.addEventListener('resize', fitCapture);
 window.visualViewport?.addEventListener('scroll', fitCapture);
+const scrolls = {}; // list address → scroll position
 window.addEventListener('hashchange', (e) => {
   const from = new URL(e.oldURL).hash;
-  if (/^#\/account/.test(location.hash)) accountBack = /^#\/(notes|project|search)/.test(from) ? from : '#/';
+  const list = /^#\/(notes|project|search)/;
+  if (list.test(from)) scrolls[from] = window.scrollY;
+  if (/^#\/account/.test(location.hash)) accountBack = list.test(from) || /^#\/note\//.test(from) ? from : '#/';
+  if (/^#\/note\//.test(location.hash) && list.test(from)) editBack = from;
+  if (/^(#\/?)?$/.test(from)) Object.assign(search, { open: false, q: '' });
   if (rec.on) stopListening();
-  render();
+  // Back from editing: the list is where you left it.
+  render({ scrollTo: /^#\/note\//.test(from) ? scrolls[location.hash] : undefined });
 });
 
 render();
