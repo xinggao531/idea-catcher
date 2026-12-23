@@ -17,7 +17,7 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 - **Attachments.** Tap **＋** on the capture screen to take a photo, upload files (pictures, PDFs and so on, up to 8 MB each) or draw. They stay with the note and also appear on the project's **Board**, a whiteboard where notes, pictures and files are cards you drag around. The AI looks at pictures and drawings to decide where the note belongs. You can also add files and drawings from inside a project.
 - **Categories.** Project ideas: interior design, vibe-coding games, websites, apps, AI videos, singing recordings, photography, other. Life projects: wedding planning, reading list, travel, health, home & errands, other. You can change a project's category, rename it or create one by hand.
 - **Draw.** A simple drawing pad with a pencil, squares, rectangles, circles, lines, arrows and text, for sketches and wireframes. Tap a drawing and choose *Edit drawing* to change it later.
-- **Find it later.** The **Notes** screen lists every note, or groups them by project. Projects are grouped by category. Search covers every note, tag, project, picture and file name.
+- **Find it later.** The **Thoughts** screen lists every note, or groups them by project. Projects are grouped by category. Search covers every note, tag, project, picture and file name.
 - **Timestamps and delete.** Every note and image shows when you captured it, and each one can be deleted. So can whole projects, or everything at once from Account. Notes can also be moved to another project.
 - **Shows where notes are saved.** The main screen says whether you're signed in, and every note is marked as on this device, waiting to upload, or in your account.
 - **Works offline.** With no signal or no key, notes are filed by keywords. Use Account › *Re-sort* later to sort them properly.
@@ -51,7 +51,7 @@ For ChatGPT and Gemini you can also type a model ID. Every provider gets the sam
 | `index.html`, `styles.css` | Page shell and styles (light and dark mode) |
 | `sketch.js` | The drawing pad |
 | `avatar.js` | The profile photo, or the pixel cats shown when signed out |
-| `train.js` | The pixel train on the Notes screen |
+| `train.js` | The logo, and the pixel train on the Thoughts screen |
 | `app.js` | Screens: capture, projects, project notes and board, search, account and settings |
 | `ai.js` | Categories, the Claude / ChatGPT / Gemini calls that sort notes, and the offline keyword sorter |
 | `db.js` | IndexedDB storage, change tracking for sync, export and import |
