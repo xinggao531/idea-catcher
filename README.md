@@ -12,10 +12,10 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
   - removes the "um"s and fixes mis-heard words without adding anything,
   - files each idea under an existing project, or starts a new one in the right category,
   - keeps a short running summary on each project.
-- **Screenshots.** Attach one on the capture screen and the AI reads it to decide which project it belongs to. You can also add several at once from inside a project. They go on that project's **Board**, a whiteboard where notes and images are cards you drag around.
+- **Attachments.** Tap **＋** on the capture screen to upload files (pictures, PDFs and so on, up to 8 MB each) or draw. They stay with the note and also appear on the project's **Board**, a whiteboard where notes, pictures and files are cards you drag around. The AI looks at pictures and drawings to decide where the note belongs. You can also add files and drawings from inside a project.
 - **Categories.** Project ideas: interior design, vibe-coding games, websites, apps, AI videos, singing recordings, photography, other. Life projects: wedding planning, reading list, travel, health, home & errands, other. You can change a project's category, rename it or create one by hand.
-- **Draw.** A simple drawing pad with a pencil, squares, rectangles, circles, lines, arrows and text, for sketches and wireframes. Attach a drawing to a note, or add one straight to a project's Board. Tap it on the Board and choose *Edit drawing* to change it later.
-- **Find it later.** Projects are grouped by category. Search covers every note, tag, project and screenshot caption.
+- **Draw.** A simple drawing pad with a pencil, squares, rectangles, circles, lines, arrows and text, for sketches and wireframes. Tap a drawing and choose *Edit drawing* to change it later.
+- **Find it later.** The **Notes** tab lists every note, or groups them by project. Projects are grouped by category. Search covers every note, tag, project, picture and file name.
 - **Timestamps and delete.** Every note and image shows when you captured it, and each one can be deleted. So can whole projects, or everything at once from Account. Notes can also be moved to another project.
 - **Shows where notes are saved.** The main screen says whether you're signed in, and every note is marked as on this device, waiting to upload, or in your account.
 - **Works offline.** With no signal or no key, notes are filed by keywords. Use Account › *Re-sort* later to sort them properly.
@@ -48,6 +48,7 @@ For ChatGPT and Gemini you can also type a model ID. Every provider gets the sam
 | --- | --- |
 | `index.html`, `styles.css` | Page shell and styles (light and dark mode) |
 | `sketch.js` | The drawing pad |
+| `avatar.js` | The profile photo, or the pixel cats shown when signed out |
 | `app.js` | Screens: capture, projects, project notes and board, search, account and settings |
 | `ai.js` | Categories, the Claude / ChatGPT / Gemini calls that sort notes, and the offline keyword sorter |
 | `db.js` | IndexedDB storage, change tracking for sync, export and import |

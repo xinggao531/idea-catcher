@@ -81,7 +81,7 @@ const SCHEMA = {
   },
 };
 
-const SYSTEM = `You are the filing assistant inside Idea Catcher, a voice notebook the user talks to while walking the dog, driving or falling asleep. Their notes arrive as raw speech-to-text, sometimes with a phone screenshot or a sketch or wireframe they drew attached.
+const SYSTEM = `You are the filing assistant inside Idea Catcher, a voice notebook the user talks to while walking the dog, driving or falling asleep. Their notes arrive as raw speech-to-text, sometimes with photos, phone screenshots, or a sketch or wireframe they drew attached.
 
 For each message:
 - Split it into separate items only when it clearly covers unrelated ideas; a single idea with several details stays one item.
@@ -163,10 +163,10 @@ function projectList(projects) {
     .join('\n');
 }
 
-function userText({ text, image, projects, when }) {
-  return `Existing projects:\n${projectList(projects)}\n\nNote recorded ${when.toLocaleString()}:\n"""\n${
-    text || (image ? `(no words, just the ${image.isDrawing ? 'drawing' : 'screenshot'} above)` : '')
-  }\n"""`;
+function userText({ text, images = [], files = [], projects, when }) {
+  const shown = images.length > 1 ? 'pictures' : images[0]?.isDrawing ? 'drawing' : 'picture';
+  const wordless = images.length ? `(no words, just the ${shown} above)` : files.length ? '(no words, just the attached files)' : '';
+  return `Existing projects:\n${projectList(projects)}\n\nNote recorded ${when.toLocaleString()}:\n"""\n${text || wordless}\n"""${files.length ? `\n\nAttached files (names only): ${files.join(', ')}` : ''}`;
 }
 
 function parseItems(json) {
@@ -190,8 +190,8 @@ async function anthropicOrganize(input, model) {
   const { default: Anthropic } = await import('./vendor/anthropic-sdk.js');
   const client = new Anthropic({ apiKey: getKey('anthropic'), dangerouslyAllowBrowser: true });
   const content = [];
-  if (input.image) {
-    content.push({ type: 'image', source: { type: 'base64', media_type: input.image.mediaType, data: input.image.base64 } });
+  for (const image of input.images || []) {
+    content.push({ type: 'image', source: { type: 'base64', media_type: image.mediaType, data: image.base64 } });
   }
   content.push({ type: 'text', text: userText(input) });
 
@@ -213,10 +213,8 @@ async function anthropicOrganize(input, model) {
 // ----- ChatGPT (OpenAI Chat Completions with Structured Outputs) -----
 
 async function openaiOrganize(input, model) {
-  const content = [{ type: 'text', text: userText(input) }];
-  if (input.image) {
-    content.unshift({ type: 'image_url', image_url: { url: `data:${input.image.mediaType};base64,${input.image.base64}` } });
-  }
+  const content = (input.images || []).map((i) => ({ type: 'image_url', image_url: { url: `data:${i.mediaType};base64,${i.base64}` } }));
+  content.push({ type: 'text', text: userText(input) });
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getKey('openai')}` },
@@ -249,8 +247,7 @@ function geminiSchema(schema) {
 }
 
 async function geminiOrganize(input, model) {
-  const parts = [];
-  if (input.image) parts.push({ inlineData: { mimeType: input.image.mediaType, data: input.image.base64 } });
+  const parts = (input.images || []).map((i) => ({ inlineData: { mimeType: i.mediaType, data: i.base64 } }));
   parts.push({ text: userText(input) });
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
@@ -273,7 +270,7 @@ async function geminiOrganize(input, model) {
 
 /**
  * Sort a note with the chosen provider and model.
- * @param {{text: string, image?: {base64: string, mediaType: string}, projects: object[], when: Date}} input
+ * @param {{text: string, images?: {base64: string, mediaType: string, isDrawing?: boolean}[], files?: string[], projects: object[], when: Date}} input
  */
 export async function organizeWithAI(input) {
   const p = getProvider();
@@ -374,7 +371,7 @@ export function organizeOffline({ text, projects }) {
   const cat = categoryById(category);
   return [
     {
-      title: first || 'Screenshot',
+      title: first || 'Note',
       note: text.trim(),
       kind: /\b(need to|have to|remember to|buy|call|book|todo|to do)\b/i.test(text) ? 'todo' : 'idea',
       tags: [],

@@ -2,7 +2,7 @@
 // with no signal. Notes captured offline are filed by keywords and can be
 // re-sorted with AI later from Account.
 
-const CACHE = 'idea-catcher-v5';
+const CACHE = 'idea-catcher-v6';
 const SHELL = [
   './',
   'index.html',
@@ -12,6 +12,7 @@ const SHELL = [
   'ai.js',
   'sync.js',
   'sketch.js',
+  'avatar.js',
   'privacy.html',
   'terms.html',
   'vendor/anthropic-sdk.js',
