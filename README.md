@@ -1,4 +1,4 @@
-# Idea Catcher
+# Train of Thought
 
 A voice notebook for iPhone. Tap the mic, say what's on your mind while walking the dog, and it's saved with a timestamp, cleaned up and filed into the right project. Screenshots get pinned to a per-project whiteboard.
 
@@ -14,7 +14,7 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
   - keeps a short running summary on each project.
 - **Camera-style capture.** The main screen is laid out like the iPhone camera: a blank canvas to talk or type on, a red record button, your latest note at the bottom left (tap it for all notes) and your account at the top right.
 - **Take your time.** Stopping a recording doesn't save it. Record again, type or attach more, then tap *Save note*. Tap any saved note to edit it on the same screen.
-- **Attachments.** Tap **＋** on the capture screen to upload files (pictures, PDFs and so on, up to 8 MB each) or draw. They stay with the note and also appear on the project's **Board**, a whiteboard where notes, pictures and files are cards you drag around. The AI looks at pictures and drawings to decide where the note belongs. You can also add files and drawings from inside a project.
+- **Attachments.** Tap **＋** on the capture screen to take a photo, upload files (pictures, PDFs and so on, up to 8 MB each) or draw. They stay with the note and also appear on the project's **Board**, a whiteboard where notes, pictures and files are cards you drag around. The AI looks at pictures and drawings to decide where the note belongs. You can also add files and drawings from inside a project.
 - **Categories.** Project ideas: interior design, vibe-coding games, websites, apps, AI videos, singing recordings, photography, other. Life projects: wedding planning, reading list, travel, health, home & errands, other. You can change a project's category, rename it or create one by hand.
 - **Draw.** A simple drawing pad with a pencil, squares, rectangles, circles, lines, arrows and text, for sketches and wireframes. Tap a drawing and choose *Edit drawing* to change it later.
 - **Find it later.** The **Notes** screen lists every note, or groups them by project. Projects are grouped by category. Search covers every note, tag, project, picture and file name.
@@ -26,13 +26,13 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 
 - **Guest (no account):** everything stays in the browser on that device. Use Account › **Export backup** now and then.
 - **With an account** (email and password; sign up from the main screen or the Account screen), pick where notes go:
-  - **Idea Catcher cloud:** synced across all your devices through the Idea Catcher server. Edits upload a couple of seconds after you make them; other devices pick them up when the app opens or every minute while it's open. If the same note is edited on two devices, the latest edit wins.
+  - **Train of Thought cloud:** synced across all your devices through the Train of Thought server. Edits upload a couple of seconds after you make them; other devices pick them up when the app opens or every minute while it's open. If the same note is edited on two devices, the latest edit wins.
   - **This device only:** nothing is uploaded.
   - Google Drive, Supabase and Notion are planned next.
 - Notes already on a device are added to the account when you sign in. Signing out uploads anything unsaved, then removes the notes from that device.
 - **Download my data** and **Delete account** are on the Account screen. Deleting removes the account, notes and screenshots from the server immediately.
 
-AI keys always stay on the device and are never sent to the Idea Catcher server. See [privacy.html](privacy.html) and [terms.html](terms.html); review them before inviting other people, since they're a plain-language starting point, not legal advice.
+AI keys always stay on the device and are never sent to the Train of Thought server. See [privacy.html](privacy.html) and [terms.html](terms.html); review them before inviting other people, since they're a plain-language starting point, not legal advice.
 
 ## Choosing the AI
 
@@ -51,10 +51,11 @@ For ChatGPT and Gemini you can also type a model ID. Every provider gets the sam
 | `index.html`, `styles.css` | Page shell and styles (light and dark mode) |
 | `sketch.js` | The drawing pad |
 | `avatar.js` | The profile photo, or the pixel cats shown when signed out |
+| `train.js` | The pixel train on the Notes screen |
 | `app.js` | Screens: capture, projects, project notes and board, search, account and settings |
 | `ai.js` | Categories, the Claude / ChatGPT / Gemini calls that sort notes, and the offline keyword sorter |
 | `db.js` | IndexedDB storage, change tracking for sync, export and import |
-| `sync.js` | Accounts and Idea Catcher cloud sync |
+| `sync.js` | Accounts and Train of Thought cloud sync |
 | `privacy.html`, `terms.html` | Privacy policy and terms |
 | `server/` | Account and sync server (Node, SQLite) and its tests |
 | `Dockerfile`, `fly.toml`, `.github/workflows/deploy.yml` | Fly.io hosting and automatic deploys |
@@ -86,7 +87,7 @@ Every push to `main` runs the tests and deploys (`.github/workflows/deploy.yml`)
 1. In the Fly.io dashboard, add a payment card if asked, then create an **organization token** (Tokens page, or `fly tokens create org` on a computer with flyctl).
 2. In this GitHub repo: Settings › Secrets and variables › Actions › **New repository secret**, name `FLY_API_TOKEN`, paste the token.
 3. Merge to `main`. The first deploy creates the app `idea-journal` if it doesn't exist yet, and a 1 GB disk for the database. If that name is taken, change `app` and `APP_URL` in `fly.toml`.
-4. Optional, for account emails: create a free [Resend](https://resend.com) account and API key, then in Fly add a secret `RESEND_API_KEY`. Until you verify a domain with Resend, it can only send to your own email address. With a domain, also set `EMAIL_FROM`, for example `Idea Catcher <hello@yourdomain.com>`.
+4. Optional, for account emails: create a free [Resend](https://resend.com) account and API key, then in Fly add a secret `RESEND_API_KEY`. Until you verify a domain with Resend, it can only send to your own email address. With a domain, also set `EMAIL_FROM`, for example `Train of Thought <hello@yourdomain.com>`.
 
 The app is then at https://idea-journal.fly.dev. The GitHub Pages copy keeps working as guest-only.
 

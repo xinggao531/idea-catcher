@@ -1,6 +1,6 @@
 {
-  "name": "Idea Catcher",
-  "short_name": "Ideas",
+  "name": "Train of Thought",
+  "short_name": "Train of Thought",
   "description": "Talk to it any time. It notes, timestamps and sorts your ideas into projects.",
   "start_url": "./",
   "scope": "./",

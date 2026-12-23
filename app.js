@@ -2,6 +2,7 @@ import * as db from './db.js';
 import * as sync from './sync.js';
 import { openSketch, clearSketchDraft } from './sketch.js';
 import { avatar } from './avatar.js';
+import { train } from './train.js';
 import { CATEGORIES, KINDS, categoryById, organizeOffline } from './ai.js';
 import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, setKey, setModel, setProvider, suggestModel } from './ai.js';
 
@@ -122,9 +123,9 @@ function forgetURL(id) {
 }
 const imgLabel = (image) => image.caption || image.file?.name || (image.drawing ? 'Drawing' : 'Picture');
 
-function pickFiles({ accept, multiple = true } = {}) {
+function pickFiles({ accept, capture, multiple = true } = {}) {
   return new Promise((resolve) => {
-    const input = h('input', { type: 'file', accept, multiple, style: { display: 'none' } });
+    const input = h('input', { type: 'file', accept, capture, multiple, style: { display: 'none' } });
     input.addEventListener('change', () => {
       resolve([...input.files]);
       input.remove();
@@ -722,6 +723,11 @@ function plusMenu(projectId, sketchKey) {
     menu = h(
       'div',
       { class: 'plus-menu', role: 'menu' },
+      item('📷', 'Take photo', async () => {
+        // On a phone this opens the camera; on a computer, the file picker.
+        await addFiles(await pickFiles({ accept: 'image/*', capture: 'environment', multiple: false }), projectId);
+        showDrafts();
+      }),
       item('📎', 'Upload files', async () => {
         await addFiles(await pickFiles(), projectId);
         showDrafts();
@@ -776,6 +782,17 @@ function fitCapture() {
   screen.style.transform = typing ? `translateY(${view.offsetTop}px)` : '';
 }
 
+function micIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6');
+  svg.append(path);
+  return svg;
+}
+
 let saving = false; // a double tap must not save twice
 
 const autoTitle = (text) => organizeOffline({ text, projects: [] })[0].title;
@@ -816,7 +833,7 @@ async function captureView(note) {
     return now.title.trim() !== base.title || now.text.trim() !== base.text.trim() || now.removed.length > 0 || !!screen.querySelector('.draft-tile.added');
   };
   const draftTiles = h('div', { class: 'tiles draft-tiles', 'data-note': id });
-  const mic = h('button', { class: 'shutter', type: 'button', 'aria-label': 'Record' }, h('span', {}));
+  const mic = h('button', { class: 'shutter', type: 'button', 'aria-label': 'Record' }, h('span', {}, micIcon()));
   const timer = h('span', { class: 'rec-time', role: 'timer', hidden: true });
   const hint = h('span', { class: 'rec-hint', role: 'status' });
 
@@ -1027,6 +1044,9 @@ function searchable(header, ...list) {
   return h('main', { class: 'view' }, header, normal, results);
 }
 
+// One wagon for each of the five latest notes.
+const noteTrain = (notes) => train([...notes].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5).map((n) => n.kind));
+
 let notesShown = 50;
 async function notesView() {
   const { projects, notes, images } = await loadAll();
@@ -1036,6 +1056,7 @@ async function notesView() {
   const all = notes.filter((n) => n.projectId !== PENDING).sort((a, b) => b.createdAt - a.createdAt);
   return searchable(
     header('Notes', '#/', accountLink()),
+    noteTrain(notes),
     notesTabs('notes'),
     saveCard(await savingState()),
     !hasKey() && h('a', { class: 'banner', href: '#/account' }, 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
@@ -1110,6 +1131,7 @@ async function projectsView() {
       ),
       accountLink()
     ),
+    noteTrain(notes),
     notesTabs('projects'),
     projects.length ? sections : h('p', { class: 'muted center empty' }, 'Projects appear here as you talk. Try: “For the living room, a sage green accent wall with a walnut shelf.”')
   );
@@ -1586,7 +1608,7 @@ async function accountView() {
             onclick: async () => {
               const data = await db.exportAll();
               const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-              const name = `idea-catcher-${new Date().toISOString().slice(0, 10)}.json`;
+              const name = `train-of-thought-${new Date().toISOString().slice(0, 10)}.json`;
               const file = new File([blob], name, { type: 'application/json' });
               if (navigator.canShare?.({ files: [file] })) {
                 await navigator.share({ files: [file] }).catch(() => {});
@@ -1643,7 +1665,7 @@ async function accountView() {
         'section',
         { class: 'card-section' },
         h('h2', {}, 'Put it on your Home Screen'),
-        h('ol', {}, h('li', {}, 'Open this page in Safari.'), h('li', {}, 'Tap the Share button, then “Add to Home Screen”.'), h('li', {}, 'Open Idea Catcher from its icon; it runs full screen like an app.'))
+        h('ol', {}, h('li', {}, 'Open this page in Safari.'), h('li', {}, 'Tap the Share button, then “Add to Home Screen”.'), h('li', {}, 'Open Train of Thought from its icon; it runs full screen like an app.'))
       ),
     h('p', { class: 'muted small center' }, h('a', { href: 'privacy.html' }, 'Privacy'), ' · ', h('a', { href: 'terms.html' }, 'Terms'))
   );
@@ -1796,7 +1818,7 @@ function accountSection() {
       'section',
       { class: 'card-section' },
       h('h2', {}, 'Your account'),
-      h('p', { class: 'muted small' }, 'Accounts and cloud sync work when Idea Catcher is opened from its own server address. This copy keeps notes in this browser only.')
+      h('p', { class: 'muted small' }, 'Accounts and cloud sync work when Train of Thought is opened from its own server address. This copy keeps notes in this browser only.')
     );
   }
   if (!account) {
@@ -1807,7 +1829,7 @@ function accountSection() {
       h(
         'p',
         { class: 'muted small' },
-        "You're using Idea Catcher as a guest: notes are saved in this browser only. Create a free account to keep them safe and use them on your other devices. Notes already here are added to your account."
+        "You're using Train of Thought as a guest: notes are saved in this browser only. Create a free account to keep them safe and use them on your other devices. Notes already here are added to your account."
       ),
       authForm()
     );
@@ -1826,7 +1848,7 @@ function accountSection() {
           if (value === 'device' && !confirm('Stop syncing? New notes stay on this device. Notes already in the cloud stay there until you delete your account.')) return render();
           try {
             await sync.setStorage(value);
-            toast(value === 'cloud' ? 'Syncing with Idea Catcher cloud' : 'Saving to this device only');
+            toast(value === 'cloud' ? 'Syncing with Train of Thought cloud' : 'Saving to this device only');
           } catch (e) {
             toast(e.message, 4000);
           }
@@ -1889,7 +1911,7 @@ function accountSection() {
           !account.emailConfigured && h('span', { class: 'muted' }, ' (Email sending is not set up on the server yet.)')
         ),
     h('h3', { class: 'subhead' }, 'Where your notes are stored'),
-    storageOption('cloud', 'Idea Catcher cloud', 'Synced across your devices. Stored on the Idea Catcher server.'),
+    storageOption('cloud', 'Train of Thought cloud', 'Synced across your devices. Stored on the Train of Thought server.'),
     storageOption('device', 'This device only', 'Nothing is uploaded. Notes stay in this browser.'),
     h('p', { class: 'muted small' }, 'Google Drive, Supabase and Notion are coming next.'),
     account.storage === 'cloud' &&

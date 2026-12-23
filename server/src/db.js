@@ -1,4 +1,4 @@
-// SQLite storage for accounts and "Idea Catcher cloud" notes, using Node's
+// SQLite storage for accounts and "Train of Thought cloud" notes, using Node's
 // built-in node:sqlite (no native modules to compile).
 
 import { DatabaseSync } from 'node:sqlite';

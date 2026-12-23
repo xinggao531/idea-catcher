@@ -1,6 +1,8 @@
-# Idea Catcher: project guide
+# Train of Thought: project guide
 
 A voice notebook for iPhone. The user taps a mic and talks (often while walking the dog), and each note is saved with a timestamp, cleaned up and filed into a project by an AI. Screenshots get pinned to a per-project whiteboard. It is a web app added to the iPhone Home Screen, not an App Store app (see Decisions).
+
+**Name:** the app was called Idea Catcher until 23 December 2026. Only what people see was renamed: the repository, both web addresses, the Fly app, the IndexedDB name, the `X-Idea-Catcher` header and the backup format id (`idea-catcher`) keep the old name so existing notes, logins and backups keep working.
 
 ## Status (December 2026)
 
@@ -23,6 +25,7 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 | `app.js` | All screens: capture, projects, project notes and board, search, account (which holds the settings). Hash routing (`#/`, `#/notes` for all notes, `#/projects` for the same screen grouped by project, `#/note/:id` to edit, `#/project/:id/:tab`, `#/search` (old address, opens Notes with search open), `#/account` with `#/settings` as its old alias, `#/verify/:token`, `#/reset/:token`) |
 | `sketch.js` | The drawing pad (`openSketch()`): pencil, shapes, text, move/resize, eraser, undo |
 | `avatar.js` | The Account circle, top right: profile photo or initial when signed in, a random pixel cat (six colors, each with its own look) when not |
+| `train.js` | The pixel train on the Notes screen: one wagon per recent note, colored by kind |
 | `ai.js` | Categories, the offline keyword sorter, and the Claude / ChatGPT / Gemini calls (PR #1) |
 | `db.js` | IndexedDB (`projects`, `notes`, `images`), change tracking and tombstones for sync (PR #2), export/import |
 | `sync.js` | Account API calls and the push/pull sync engine (PR #2) |
@@ -35,7 +38,7 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 - No framework and no build step: plain ES modules. UI is built with the `h()` helper in `app.js`; user text always goes through `textContent`, never `innerHTML`.
 - The server has no npm dependencies (built-in `node:http`, `node:sqlite`, `node:crypto`). Keep it that way unless there's a strong reason.
 - Write user-facing text in plain, friendly language. The user is not a developer: explain setup steps click by click and avoid jargon in chat.
-- Never commit secrets. AI keys stay on the user's device (localStorage) and must never be sent to the Idea Catcher server.
+- Never commit secrets. AI keys stay on the user's device (localStorage) and must never be sent to the Train of Thought server.
 - Don't put model IDs in commit messages or PR text.
 - Work on a branch and open a PR; see Status for how `main` gets to Fly.
 
@@ -49,7 +52,7 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 - **Attachments:** pictures, drawings and other files all live in the `images` store. A note lists its own in `imageIds`; a note saved without words has `wordless: true` and is left off the board, where its attachments already show. Non-pictures have `file: { name, type, size }`, travel and are served as `application/octet-stream` downloads, and are never opened inside the app. While a note is being written its attachments have the project id `__draft`, which (like every id starting with `__`) is never uploaded.
 - **Profile photo:** a 256 px JPEG data URL in the `users.photo` column, returned with the account so it also works offline.
 - **Drawings:** an `images` record with a PNG `blob` like a screenshot, plus `drawing` (`{v, w, h, items}`, format at the top of `sketch.js`) so it can be edited. Editing sets `blobAt`, which tells other devices to download the picture again. The server skips records over 200,000 characters, so `sketch.js` simplifies long pencil lines. An unfinished drawing is kept in localStorage (`ic.sketch`).
-- **Storage modes:** guest (browser only); signed in with **Idea Catcher cloud** (synced through the server); signed in with **This device only**. Notes on the device are added to the account at sign-in; sign-out uploads anything unsaved, then clears the device.
+- **Storage modes:** guest (browser only); signed in with **Train of Thought cloud** (synced through the server); signed in with **This device only**. Notes on the device are added to the account at sign-in; sign-out uploads anything unsaved, then clears the device.
 - **Saving status:** `savingState()` in `app.js` feeds the pill on the capture screen and the card on Notes (signed in or not, where notes are saved, sign-up buttons) and `savedLabel()` marks each note; `refreshSaveStatus()` updates both in place after each sync attempt.
 - **Sync:** local writes stamp `updatedAt` and `_dirty`; deletes become tombstones that reads hide. `sync.js` pushes dirty records (screenshot files first, via `PUT /api/images/:id`), then pulls changes after a per-user sequence cursor. Last write wins per record. Sync runs about 2 s after a change, on app open, on returning to the foreground, on coming online, and every minute.
 - **Server security:** scrypt password hashes; session tokens and email links stored only as SHA-256 hashes; `HttpOnly` `SameSite=Lax` cookie (`Secure` in production); rate limits on sign-up, login, reset and verification; forgot-password doesn't reveal whether an account exists; state-changing requests need the `X-Idea-Catcher: 1` header and a same-origin `Origin`; strict CSP and HSTS; only an allowlist of app files is served. The app and API share one address because Safari blocks cross-site login cookies.
@@ -66,4 +69,4 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 - **Web app, not App Store:** builds and runs without a Mac, Xcode or a $99/year developer account, and updates instantly. Trade-offs the user knows about: no Share-sheet extension, no background recording, less reliable speech recognition in Home Screen apps. A native SwiftUI version is possible later from the user's MacBook.
 - **Separate repo:** the app first started inside the user's boss-fight game repo by mistake and was moved here.
 - **Accounts:** the user chose simple email/password accounts on their own Fly.io server with SQLite over Google sign-in or Supabase Auth. Each AI provider is bring-your-own-key.
-- **Notes for signed-in users:** the user wants both Idea Catcher cloud and the user's own storage (Drive, Supabase, Notion) as choices. Cloud was built first.
+- **Notes for signed-in users:** the user wants both Train of Thought cloud and the user's own storage (Drive, Supabase, Notion) as choices. Cloud was built first.
