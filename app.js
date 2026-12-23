@@ -2,7 +2,7 @@ import * as db from './db.js';
 import * as sync from './sync.js';
 import { openSketch, clearSketchDraft } from './sketch.js';
 import { avatar } from './avatar.js';
-import { logo, train, wordmark } from './train.js';
+import { logo, train } from './train.js';
 import { CATEGORIES, KINDS, categoryById, organizeOffline } from './ai.js';
 import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, setKey, setModel, setProvider, suggestModel } from './ai.js';
 
@@ -946,7 +946,7 @@ async function captureView(note) {
       h(
         'div',
         { class: 'cam-brand' },
-        id ? h('button', { class: 'cam-back', type: 'button', 'aria-label': 'Back to thoughts', onclick: leave }, h('span', { 'aria-hidden': 'true' }, '‹'), logo()) : [wordmark(), signUpLink()]
+        id ? h('button', { class: 'cam-back', type: 'button', 'aria-label': 'Back to thoughts', onclick: leave }, h('span', { 'aria-hidden': 'true' }, '‹'), logo()) : [h('img', { class: 'wordmark', src: 'icons/wordmark.png', alt: 'Train of Thought', width: '720', height: '139', decoding: 'sync' }), signUpLink()]
       ),
       timer,
       accountLink()
@@ -1848,7 +1848,7 @@ async function choosePhoto() {
   const [file] = await pickFiles({ accept: 'image/*', multiple: false });
   if (!file) return;
   try {
-    // A small square from the middle of the picture is plenty for a circle.
+    // A small square from the middle of the picture is plenty for the profile photo.
     const blob = await resizeImage(file, 1024);
     const img = h('img', { src: URL.createObjectURL(blob) });
     await img.decode();

@@ -24,8 +24,8 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 | `index.html`, `styles.css` | Page shell and styles (light and dark mode, safe-area aware) |
 | `app.js` | All screens: capture, projects, project notes and board, search, account (which holds the settings). Hash routing (`#/`, `#/notes` for all notes, `#/projects` for the same screen grouped by project, `#/note/:id` to edit, `#/project/:id/:tab`, `#/search` (old address, opens Notes with search open), `#/account` with `#/settings` as its old alias, `#/verify/:token`, `#/reset/:token`) |
 | `sketch.js` | The drawing pad (`openSketch()`): pencil, shapes, text, move/resize, eraser, undo |
-| `avatar.js` | The Account circle, top right: the profile photo, or one of nine train pictures supplied by the user (`icons/train-1.png` to `train-9.png`): random at each app open when signed out, fixed per account when signed in |
-| `train.js` | `wordmark()` (the name in pixel letters, on the new-note screen), `logo()` (on the edit screen), and the pixel train on the list screen: one wagon per recent note, colored by kind |
+| `avatar.js` | The Account picture (rounded square), top right: the profile photo, or one of nine train pictures supplied by the user (`icons/train-1.png` to `train-9.png`): random at each app open when signed out, fixed per account when signed in |
+| `train.js` | `logo()` (on the edit screen; the new-note screen shows the user's artwork, `icons/wordmark.png`, with its navy recolored cream for the black bar), and the pixel train on the list screen: one wagon per recent note, colored by kind |
 | `ai.js` | Categories, the offline keyword sorter, and the Claude / ChatGPT / Gemini calls (PR #1) |
 | `db.js` | IndexedDB (`projects`, `notes`, `images`), change tracking and tombstones for sync (PR #2), export/import |
 | `sync.js` | Account API calls and the push/pull sync engine (PR #2) |

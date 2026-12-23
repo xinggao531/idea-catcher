@@ -102,42 +102,6 @@ export function train(kinds) {
   return track;
 }
 
-// Letters are 7 squares tall; an eighth row is for the tail of the g.
-const LETTERS = {
-  T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
-  r: ['', '', '#.##', '##..', '#...', '#...', '#...'],
-  a: ['', '', '.###.', '....#', '.####', '#...#', '.####'],
-  i: ['#', '', '#', '#', '#', '#', '#'],
-  n: ['', '', '####.', '#...#', '#...#', '#...#', '#...#'],
-  o: ['', '', '.###.', '#...#', '#...#', '#...#', '.###.'],
-  f: ['.##', '#..', '###', '#..', '#..', '#..', '#..'],
-  h: ['#....', '#....', '####.', '#...#', '#...#', '#...#', '#...#'],
-  u: ['', '', '#...#', '#...#', '#...#', '#...#', '.####'],
-  g: ['', '', '.####', '#...#', '#...#', '.####', '....#', '.###.'],
-  t: ['.#.', '.#.', '###', '.#.', '.#.', '.#.', '.##'],
-};
-// Top to bottom, like the sun going down on the logo's yellow and orange.
-const SUNSET = ['#ffe08a', '#ffd15c', '#ffc452', '#f9b14c', '#f29d48', '#ea8a45', '#e27a42', '#e27a42'];
-
-/** The app's name in pixel letters, on two lines. */
-export function wordmark() {
-  const svg = shape('svg', { class: 'wordmark', role: 'img', 'aria-label': 'Train of Thought', 'shape-rendering': 'crispEdges' });
-  let widest = 0;
-  ['Train of', 'Thought'].forEach((line, l) => {
-    let x = 0;
-    for (const ch of line) {
-      const rows = LETTERS[ch];
-      if (rows) rows.forEach((row, y) => draw(svg, [row.replaceAll('#', 'c')], x, l * 8 + y, { c: SUNSET[y] }));
-      x += rows ? Math.max(...rows.map((r) => r.length)) + 1 : 2;
-    }
-    widest = Math.max(widest, x - 1);
-  });
-  svg.setAttribute('viewBox', `0 0 ${widest} 16`);
-  svg.setAttribute('width', widest * 3);
-  svg.setAttribute('height', 48);
-  return svg;
-}
-
 /** The app's logo: a smiling engine with a thought cloud for smoke. */
 export function logo() {
   const svg = shape('svg', { viewBox: '14 4 242 326', class: 'logo', role: 'img', 'aria-label': 'Train of Thought' });

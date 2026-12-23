@@ -1,4 +1,4 @@
-// The Account circle, top right: the user's photo, or one of nine little
+// The Account picture, top right: the user's photo, or one of nine little
 // trains (icons/train-1.png to train-9.png) when there isn't one.
 
 const TRAINS = 9;

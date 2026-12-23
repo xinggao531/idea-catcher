@@ -21,6 +21,7 @@ const SHELL = [
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
+  'icons/wordmark.png',
   'icons/train-1.png',
   'icons/train-2.png',
   'icons/train-3.png',
