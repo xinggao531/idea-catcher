@@ -3,6 +3,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,6 +72,13 @@ test('serves the app but never server files', async () => {
   assert.equal((await api('GET', '/.git/config')).status, 404);
   assert.equal((await api('GET', '/../server/package.json')).status, 404);
   assert.match((await api('GET', '/')).headers.get('content-security-policy'), /default-src 'self'/);
+});
+
+test('every offline app file is in the Docker image', async () => {
+  const root = new URL('../../', import.meta.url);
+  const shell = (await readFile(new URL('sw.js', root), 'utf8')).match(/SHELL = \[([^\]]*)\]/)[1];
+  const docker = await readFile(new URL('Dockerfile', root), 'utf8');
+  for (const [, file] of shell.matchAll(/'([\w-]+\.\w+)'/g)) assert.ok(docker.includes(` ${file} `), `${file} is missing from the Dockerfile`);
 });
 
 test('sign up, verify, log out, log in', async () => {

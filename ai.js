@@ -53,7 +53,7 @@ const SCHEMA = {
           note: {
             type: 'string',
             description:
-              "The note itself, cleaned up from dictation (filler words, false starts and repeats removed) but keeping all of the user's details and their voice. For a screenshot, what it shows and why it matters for the project.",
+              "The note itself, cleaned up from dictation (filler words, false starts and repeats removed) but keeping all of the user's details and their voice. For a screenshot or drawing, what it shows and why it matters for the project.",
           },
           kind: { type: 'string', enum: KINDS },
           tags: { type: 'array', items: { type: 'string' }, description: '0-4 short lowercase tags.' },
@@ -81,7 +81,7 @@ const SCHEMA = {
   },
 };
 
-const SYSTEM = `You are the filing assistant inside Idea Catcher, a voice notebook the user talks to while walking the dog, driving or falling asleep. Their notes arrive as raw speech-to-text, sometimes with a phone screenshot attached.
+const SYSTEM = `You are the filing assistant inside Idea Catcher, a voice notebook the user talks to while walking the dog, driving or falling asleep. Their notes arrive as raw speech-to-text, sometimes with a phone screenshot or a sketch or wireframe they drew attached.
 
 For each message:
 - Split it into separate items only when it clearly covers unrelated ideas; a single idea with several details stays one item.
@@ -165,7 +165,7 @@ function projectList(projects) {
 
 function userText({ text, image, projects, when }) {
   return `Existing projects:\n${projectList(projects)}\n\nNote recorded ${when.toLocaleString()}:\n"""\n${
-    text || (image ? '(no words, just the screenshot above)' : '')
+    text || (image ? `(no words, just the ${image.isDrawing ? 'drawing' : 'screenshot'} above)` : '')
   }\n"""`;
 }
 

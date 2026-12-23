@@ -14,6 +14,7 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
   - keeps a short running summary on each project.
 - **Screenshots.** Attach one on the capture screen and the AI reads it to decide which project it belongs to. You can also add several at once from inside a project. They go on that project's **Board**, a whiteboard where notes and images are cards you drag around.
 - **Categories.** Project ideas: interior design, vibe-coding games, websites, apps, AI videos, singing recordings, photography, other. Life projects: wedding planning, reading list, travel, health, home & errands, other. You can change a project's category, rename it or create one by hand.
+- **Draw.** A simple drawing pad with a pencil, squares, rectangles, circles, lines, arrows and text, for sketches and wireframes. Attach a drawing to a note, or add one straight to a project's Board. Tap it on the Board and choose *Edit drawing* to change it later.
 - **Find it later.** Projects are grouped by category. Search covers every note, tag, project and screenshot caption.
 - **Timestamps and delete.** Every note and image shows when you captured it, and each one can be deleted. So can whole projects, or everything at once from Account. Notes can also be moved to another project.
 - **Shows where notes are saved.** The main screen says whether you're signed in, and every note is marked as on this device, waiting to upload, or in your account.
@@ -46,6 +47,7 @@ For ChatGPT and Gemini you can also type a model ID. Every provider gets the sam
 | File | What it is |
 | --- | --- |
 | `index.html`, `styles.css` | Page shell and styles (light and dark mode) |
+| `sketch.js` | The drawing pad |
 | `app.js` | Screens: capture, projects, project notes and board, search, account and settings |
 | `ai.js` | Categories, the Claude / ChatGPT / Gemini calls that sort notes, and the offline keyword sorter |
 | `db.js` | IndexedDB storage, change tracking for sync, export and import |

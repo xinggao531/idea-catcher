@@ -142,7 +142,8 @@ h1, h2, h3 { margin: 0; }
 .draft { resize: vertical; min-height: 96px; }
 .draft:focus, input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .capture-actions { justify-content: space-between; margin: 10px 0 4px; }
-.capture-actions .primary { flex: 1; }
+.capture-actions .primary { flex: 1; white-space: nowrap; }
+.capture-actions .secondary { padding: 0 12px; }
 .draft-image { position: relative; margin-top: 10px; }
 .draft-image:empty { display: none; }
 .draft-image img { max-height: 180px; max-width: 100%; border-radius: 12px; display: block; border: 1px solid var(--line); }
@@ -191,7 +192,7 @@ h1, h2, h3 { margin: 0; }
 .cat-select { width: auto; justify-self: start; padding: 6px 10px; font-size: 14px; }
 .summary { margin: 0; color: var(--muted); }
 .project-actions { margin: 12px 0; }
-.project-actions button { flex: 1; }
+.project-actions button { flex: 1; padding: 0 10px; white-space: nowrap; }
 .tabs { display: flex; background: var(--surface-2); border-radius: 12px; padding: 3px; margin-bottom: 12px; }
 .tab { flex: 1; text-align: center; padding: 8px; border-radius: 10px; font-weight: 600; font-size: 14px; color: var(--muted); }
 .tab.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
@@ -225,6 +226,29 @@ h1, h2, h3 { margin: 0; }
 .card-image img { width: 100%; display: block; max-height: 280px; object-fit: cover; pointer-events: none; }
 .card-caption { font-size: 12px; padding: 6px 8px 0; font-weight: 600; }
 .card-time { position: absolute; bottom: 4px; left: 8px; font-size: 10px; color: var(--muted); }
+
+/* ---------- drawing pad ---------- */
+.sketch {
+  position: fixed; inset: 0; z-index: 55; background: var(--bg);
+  display: flex; flex-direction: column; gap: 6px;
+  padding: calc(env(safe-area-inset-top) + 6px) 10px calc(env(safe-area-inset-bottom) + 8px);
+  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.sketch button { touch-action: manipulation; }
+.sketch button:disabled { opacity: 0.35; }
+.sketch-top { display: flex; justify-content: space-between; align-items: center; }
+.sketch-stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; }
+.sketch-page { display: block; background: #fff; border-radius: 8px; box-shadow: var(--shadow); touch-action: none; }
+.sketch-hint { margin: 0; text-align: center; font-size: 13px; color: var(--muted); }
+.sketch-tools { display: flex; gap: 2px; align-items: center; width: 100%; max-width: 520px; margin: 0 auto; }
+.sketch-tool { flex: 1; min-width: 0; height: 44px; padding: 0; border-radius: 10px; display: grid; place-items: center; }
+.sketch-tool svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sketch-tool[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+.sketch-color, .sketch-size { flex: 1; min-width: 0; height: 44px; padding: 0; display: grid; place-items: center; }
+.sketch-color::before { content: ""; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); border: 2px solid var(--bg); box-shadow: 0 0 0 1px var(--line); }
+.sketch-color[aria-pressed="true"]::before { box-shadow: 0 0 0 3px var(--accent); }
+.sketch-size::before { content: ""; width: 26px; height: var(--size); border-radius: 99px; background: currentColor; }
+.sketch-tools .link { flex: 1.8; padding: 8px 2px; white-space: nowrap; }
 
 /* ---------- overlays ---------- */
 .overlay {

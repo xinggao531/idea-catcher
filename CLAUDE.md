@@ -21,11 +21,12 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 | --- | --- |
 | `index.html`, `styles.css` | Page shell and styles (light and dark mode, safe-area aware) |
 | `app.js` | All screens: capture, projects, project notes and board, search, account (which holds the settings). Hash routing (`#/`, `#/projects`, `#/project/:id/:tab`, `#/search`, `#/account` with `#/settings` as its old alias, `#/verify/:token`, `#/reset/:token`) |
+| `sketch.js` | The drawing pad (`openSketch()`): pencil, shapes, text, move/resize, eraser, undo |
 | `ai.js` | Categories, the offline keyword sorter, and the Claude / ChatGPT / Gemini calls (PR #1) |
 | `db.js` | IndexedDB (`projects`, `notes`, `images`), change tracking and tombstones for sync (PR #2), export/import |
 | `sync.js` | Account API calls and the push/pull sync engine (PR #2) |
 | `server/` | Node 22 server: `src/index.js` (routes, static files, security headers), `auth.js`, `db.js` (SQLite schema), `email.js` (Resend); `test/api.test.js` (PR #2) |
-| `sw.js`, `manifest.webmanifest`, `icons/` | Home Screen install and offline cache. Bump `CACHE` in `sw.js` when shipped files change |
+| `sw.js`, `manifest.webmanifest`, `icons/` | Home Screen install and offline cache. Bump `CACHE` in `sw.js` when shipped files change; a new file also goes in its `SHELL` list and in the `Dockerfile` (a server test checks) |
 | `vendor/anthropic-sdk.js` | `@anthropic-ai/sdk` bundled for the browser with esbuild (no build step otherwise) |
 
 ## Conventions
@@ -41,6 +42,7 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 
 - **Capture:** the mic uses Safari's `webkitSpeechRecognition` (restarted on `onend`, since iOS stops after pauses); the iPhone keyboard's dictation is the fallback. A raw note is saved first under the project id `__pending`, then sorted, so nothing is lost if the phone locks.
 - **Sorting:** the AI gets the note, any screenshot, and the list of existing projects, and must return JSON matching `SCHEMA` in `ai.js` (structured output): items with title, cleaned note, kind, tags, an existing `project_id` or a new project name and category, and an updated project summary. Claude models: `claude-opus-5-5` (default, low effort, server-side refusal fallback), `claude-sonnet-5-5`, `claude-haiku-4-5` (no effort or fallback params). ChatGPT uses Chat Completions with a strict `json_schema`; Gemini uses `generateContent` with `responseJsonSchema`. Their model lists load live from the user's key. Without a key or offline, `organizeOffline` files by keywords and marks notes `organizedBy: 'keywords'` for a later "Re-sort".
+- **Drawings:** an `images` record with a PNG `blob` like a screenshot, plus `drawing` (`{v, w, h, items}`, format at the top of `sketch.js`) so it can be edited. Editing sets `blobAt`, which tells other devices to download the picture again. The server skips records over 200,000 characters, so `sketch.js` simplifies long pencil lines. An unfinished drawing is kept in localStorage (`ic.sketch`).
 - **Storage modes:** guest (browser only); signed in with **Idea Catcher cloud** (synced through the server); signed in with **This device only**. Notes on the device are added to the account at sign-in; sign-out uploads anything unsaved, then clears the device.
 - **Saving status:** `saveStatus()` in `app.js` draws the main-screen card (signed in or not, where notes are saved, sign-up buttons) and `savedLabel()` marks each note; `refreshSaveStatus()` updates both in place after each sync attempt.
 - **Sync:** local writes stamp `updatedAt` and `_dirty`; deletes become tombstones that reads hide. `sync.js` pushes dirty records (screenshot files first, via `PUT /api/images/:id`), then pulls changes after a per-user sequence cursor. Last write wins per record. Sync runs about 2 s after a change, on app open, on returning to the foreground, on coming online, and every minute.

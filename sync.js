@@ -176,9 +176,11 @@ async function pull() {
         const rec = { ...c.data, updatedAt: c.updatedAt, _dirty: 0 };
         if (c.store === 'images') {
           rec.blob = local?.blob;
-          if (!rec.blob) {
-            const res = await fetch(`/api/images/${encodeURIComponent(c.id)}`, { credentials: 'same-origin' });
+          // `blobAt` changes when a drawing is edited, so its picture is downloaded again.
+          if (!rec.blob || local.blobAt !== rec.blobAt) {
+            const res = await fetch(`/api/images/${encodeURIComponent(c.id)}?v=${rec.blobAt || 0}`, { credentials: 'same-origin' });
             if (res.ok) rec.blob = await res.blob();
+            else if (res.status !== 404) throw new Error(`Image download failed (${res.status})`); // the next sync tries again
           }
         }
         await db.putRaw(c.store, rec);
