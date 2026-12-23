@@ -566,8 +566,6 @@ function guestCard() {
   );
 }
 
-const signUpLink = () => h('button', { class: 'sign-up', type: 'button', hidden: !canSignUp(), onclick: () => openAuth('signup') }, 'Sign up');
-
 // Account's one line about syncing.
 function syncLine() {
   const st = sync.syncState;
@@ -589,7 +587,6 @@ async function refreshSaveStatus() {
   const notes = await Promise.all(labels.map((el) => db.get('notes', el.dataset.note)));
   if (mine !== statusRun) return;
   app.querySelector('.save-status')?.replaceWith(guestCard());
-  app.querySelector('.sign-up')?.replaceWith(signUpLink());
   app.querySelector('.sync-line')?.replaceWith(syncLine());
   labels.forEach((el, i) => notes[i] && el.replaceWith(savedLabel(notes[i])));
 }
@@ -952,7 +949,7 @@ async function captureView(note) {
       h(
         'div',
         { class: 'cam-brand' },
-        id ? h('button', { class: 'cam-back', type: 'button', 'aria-label': 'Back to thoughts', onclick: leave }, h('span', { 'aria-hidden': 'true' }, '‹'), logo()) : [h('img', { class: 'wordmark', src: 'icons/wordmark.png', alt: 'Train of Thought', width: '720', height: '139', decoding: 'sync' }), signUpLink()]
+        id ? h('button', { class: 'cam-back', type: 'button', 'aria-label': 'Back to thoughts', onclick: leave }, h('span', { 'aria-hidden': 'true' }, '‹'), logo()) : h('img', { class: 'wordmark', src: 'icons/wordmark.png', alt: 'Train of Thought', width: '720', height: '139', decoding: 'sync' })
       ),
       timer,
       accountLink()
@@ -1842,7 +1839,8 @@ function authForm({ mode = localStorage.getItem('ic.authMode') || 'signup', onDo
                 },
               },
               'Forgot password?'
-            )
+            ),
+        mode === 'signin' && h('p', { class: 'center' }, 'New here? ', h('button', { type: 'button', class: 'link', onclick: () => switchMode('signup') }, 'Sign up instead'))
       )
     );
   };
