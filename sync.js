@@ -149,11 +149,14 @@ async function push() {
       if (store === 'images') {
         for (const r of batch) {
           if (r.deleted || !r.blob) continue;
+          // Safari can lose a stored picture. One that can't be read must not block everything else.
+          const body = await r.blob.arrayBuffer().catch(() => null);
+          if (!body) continue;
           const res = await fetch(`/api/images/${encodeURIComponent(r.id)}`, {
             method: 'PUT',
             credentials: 'same-origin',
             headers: { 'Content-Type': r.file ? 'application/octet-stream' : r.blob.type || 'image/jpeg', 'X-Idea-Catcher': '1' },
-            body: r.blob,
+            body,
           });
           if (!res.ok) throw new Error(`Image upload failed (${res.status})`);
         }
@@ -163,43 +166,66 @@ async function push() {
       });
       // Clear the flag only if the record wasn't edited again meanwhile.
       for (const r of batch) {
-        const now = await db.getRaw(store, r.id);
-        if (now && now.updatedAt === r.updatedAt) await db.putRaw(store, { ...now, _dirty: 0, updatedAt: now.updatedAt || Date.now() });
+        await db.change(store, r.id, (now) => now && now.updatedAt === r.updatedAt && { ...now, _dirty: 0, updatedAt: now.updatedAt || Date.now() });
       }
     }
   }
 }
 
-async function pull() {
+/** The picture or file behind an image record; null if the server doesn't have it. */
+async function download(id, blobAt) {
+  const res = await fetch(`/api/images/${encodeURIComponent(id)}?v=${blobAt || 0}`, { credentials: 'same-origin' });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(`Image download failed (${res.status})`);
+  return res.blob();
+}
+
+/** Downloads a picture again when this device's copy is missing or unreadable. */
+export async function restoreImage({ id, blobAt }) {
+  if (account?.storage !== 'cloud') return null;
+  const blob = await download(id, blobAt);
+  if (blob) await db.change('images', id, (now) => now && !now.deleted && now.blobAt === blobAt && { ...now, blob });
+  return blob;
+}
+
+async function pull(onApplied) {
   let cursor = Number(localStorage.getItem('ic.sync.cursor')) || 0;
-  let applied = 0;
   for (;;) {
     const { changes, cursor: next, more } = await api('GET', `/sync/pull?since=${cursor}`);
     for (const c of changes) {
-      const local = await db.getRaw(c.store, c.id);
-      if (local?._dirty && local.updatedAt > c.updatedAt) continue; // our newer edit uploads next time
-      if (c.deleted) {
-        await db.putRaw(c.store, { id: c.id, projectId: local?.projectId, deleted: true, updatedAt: c.updatedAt, _dirty: 0 });
-      } else {
+      const wrote = await db.change(c.store, c.id, (local) => {
+        if (local?._dirty && local.updatedAt > c.updatedAt) return null; // our newer edit uploads next time
+        if (local && !local._dirty && local.updatedAt === c.updatedAt) return null; // our own change coming back
+        if (c.deleted) return { id: c.id, projectId: local?.projectId, deleted: true, updatedAt: c.updatedAt, _dirty: 0 };
         const rec = { ...c.data, updatedAt: c.updatedAt, _dirty: 0 };
-        if (c.store === 'images') {
-          rec.blob = local?.blob;
-          // `blobAt` changes when a drawing is edited, so its picture is downloaded again.
-          if (!rec.blob || local.blobAt !== rec.blobAt) {
-            const res = await fetch(`/api/images/${encodeURIComponent(c.id)}?v=${rec.blobAt || 0}`, { credentials: 'same-origin' });
-            if (res.ok) rec.blob = await res.blob();
-            else if (res.status !== 404) throw new Error(`Image download failed (${res.status})`); // the next sync tries again
-          }
-        }
-        await db.putRaw(c.store, rec);
-      }
-      applied++;
+        // `blobAt` changes when a drawing is edited, so its picture is downloaded again.
+        if (c.store === 'images' && local?.blob && local.blobAt === rec.blobAt) rec.blob = local.blob;
+        return rec;
+      });
+      if (wrote) onApplied();
     }
     cursor = next;
     localStorage.setItem('ic.sync.cursor', String(cursor));
     if (!more) break;
   }
-  return applied;
+  await fetchMissing(onApplied);
+}
+
+const notOnServer = new Set();
+// Runs on every sync, so a picture that failed to download is tried again.
+async function fetchMissing(onApplied) {
+  let failed;
+  for (const r of await db.getAll('images')) {
+    const key = `${r.id} ${r.blobAt || 0}`;
+    if (r.blob || isLocalOnly(r) || notOnServer.has(key)) continue;
+    try {
+      if (await restoreImage(r)) onApplied();
+      else notOnServer.add(key);
+    } catch (e) {
+      failed = e; // carry on with the others
+    }
+  }
+  if (failed) throw failed;
 }
 
 let running = null;
@@ -211,13 +237,13 @@ export async function syncNow({ throwOnError = false } = {}) {
   if (running) return running;
   syncState.syncing = true;
   running = (async () => {
+    let applied = 0;
     try {
       await push();
-      const applied = await pull();
+      await pull(() => applied++);
       syncState.lastSync = Date.now();
       syncState.error = '';
       localStorage.setItem('ic.sync.last', String(syncState.lastSync));
-      if (applied) onRemoteChange(applied);
     } catch (e) {
       syncState.error = e.message || String(e);
       if (e.status === 401) setAccount(null); // signed out elsewhere (e.g. password reset)
@@ -226,6 +252,7 @@ export async function syncNow({ throwOnError = false } = {}) {
       syncState.syncing = false;
       running = null;
       stateListeners.forEach((fn) => fn(syncState));
+      if (applied) onRemoteChange(applied); // also after a failure part-way
     }
   })();
   return running;
