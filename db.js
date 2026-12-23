@@ -101,6 +101,25 @@ export async function putRaw(store, value) {
   return wrap((await tx(store, 'readwrite')).put(value));
 }
 
+/**
+ * Read, decide and write in one step, so nothing can change in between.
+ * `fn` gets the stored record and returns the new one, or nothing to leave it.
+ */
+export async function change(store, id, fn) {
+  const os = await tx(store, 'readwrite');
+  return new Promise((resolve, reject) => {
+    const req = os.get(id);
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const next = fn(req.result);
+      if (!next) return resolve(false);
+      const write = os.put(next);
+      write.onsuccess = () => resolve(true);
+      write.onerror = () => reject(write.error);
+    };
+  });
+}
+
 /** Count of real (non-deleted) records, for "upload N notes" messages. */
 export async function countLive() {
   let n = 0;

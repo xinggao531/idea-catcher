@@ -121,6 +121,34 @@ function forgetURL(id) {
   if (cached) URL.revokeObjectURL(cached.url);
   urlCache.delete(id);
 }
+// iPhones drop these links while the app is in the background, and Safari can lose
+// a stored picture. So a picture that fails to load is read again from this
+// device, then downloaded from the account, before giving up.
+function picture(image, attrs = {}) {
+  const img = h('img', { alt: '', ...attrs });
+  const sources = [
+    async () => {
+      const now = await db.get('images', image.id);
+      if (!now?.blob?.size) return null;
+      return new Blob([await now.blob.arrayBuffer()], { type: now.blob.type }); // a copy in memory
+    },
+    () => sync.restoreImage(image),
+  ];
+  const recover = async () => {
+    while (sources.length) {
+      const blob = await sources.shift()().catch(() => null);
+      if (!blob) continue;
+      forgetURL(image.id);
+      img.src = imgURL({ ...image, blob });
+      return;
+    }
+    img.replaceWith(h('span', { class: 'tile-icon', role: 'img', 'aria-label': 'Picture not available' }, '🖼'));
+  };
+  img.addEventListener('error', recover);
+  if (image.blob) img.src = imgURL(image);
+  else recover();
+  return img;
+}
 const imgLabel = (image) => image.caption || image.file?.name || (image.drawing ? 'Drawing' : 'Picture');
 
 function pickFiles({ accept, capture, multiple = true } = {}) {
@@ -141,7 +169,8 @@ async function addFiles(files, projectId, extra = {}) {
   let added = 0;
   for (const f of files) {
     const rec = { id: db.uid(), projectId, createdAt: Date.now() + added, caption: '', ...extra };
-    if (f.type.startsWith('image/')) rec.blob = await resizeImage(f).catch(() => null);
+    // Some browsers give iPhone photos (HEIC) no type.
+    if (f.type.startsWith('image/') || /\.(heic|heif)$/i.test(f.name)) rec.blob = await resizeImage(f).catch(() => null);
     if (!rec.blob) {
       if (f.size > MAX_FILE) {
         toast(`“${f.name}” is too big. Files can be up to 8 MB.`, 4000);
@@ -173,7 +202,7 @@ function tile(image, onclick = () => openImage(image)) {
   return h(
     'button',
     { class: 'tile', type: 'button', 'aria-label': imgLabel(image), onclick },
-    image.file ? [h('span', { class: 'tile-icon' }, '📄'), h('span', { class: 'tile-name' }, image.file.name)] : image.blob ? h('img', { src: imgURL(image), alt: '' }) : h('span', { class: 'tile-icon' }, '🖼')
+    image.file ? [h('span', { class: 'tile-icon' }, '📄'), h('span', { class: 'tile-name' }, image.file.name)] : picture(image)
   );
 }
 
@@ -747,8 +776,8 @@ function updateSaveButton() {
 async function notesThumb() {
   const notes = await db.getAll('notes');
   const latest = notes.reduce((a, b) => (a && a.createdAt >= b.createdAt ? a : b), null);
-  const picture = latest && (await attachmentsOf(latest)).find((i) => i.blob && !i.file);
-  const inside = picture ? h('img', { src: imgURL(picture), alt: '' }) : latest ? h('span', { class: 'thumb-text' }, (latest.title || latest.text || 'Note').slice(0, 40)) : h('span', { class: 'thumb-empty' }, '🗒️');
+  const shown = latest && (await attachmentsOf(latest)).find((i) => i.blob && !i.file);
+  const inside = shown ? picture(shown) : latest ? h('span', { class: 'thumb-text' }, (latest.title || latest.text || 'Note').slice(0, 40)) : h('span', { class: 'thumb-empty' }, '🗒️');
   return h('a', { class: `notes-thumb ${notes.some((n) => n.projectId === PENDING) ? 'sorting' : ''}`, href: '#/notes', 'aria-label': 'Thoughts', 'data-latest': latest?.id || '' }, inside);
 }
 
@@ -906,6 +935,7 @@ async function captureView(note) {
     if (await askDeleteNote(latest)) location.hash = editBack;
   };
   const thumb = await notesThumb();
+  const project = id && (await db.get('projects', note.projectId));
 
   const screen = h(
     'main',
@@ -924,21 +954,16 @@ async function captureView(note) {
     h(
       'section',
       { class: 'canvas', 'aria-label': id ? 'Edit note' : 'New note' },
+      project && h('p', { class: 'in-project' }, h('span', { class: 'chip' }, `${categoryById(project.category).emoji} ${project.name}`)),
       title,
       textarea,
       draftTiles,
       h(
         'div',
         { class: 'cam-strip' },
-        id &&
-          h(
-            'div',
-            { class: 'edit-tools' },
-            h('button', { class: 'icon danger', type: 'button', 'aria-label': 'Delete note', onclick: remove }, '🗑'),
-            note.raw && note.raw !== note.text && h('button', { class: 'link', type: 'button', onclick: () => overlay(() => h('div', { class: 'viewer' }, h('h3', {}, 'What you said'), h('p', { class: 'note-text' }, note.raw))) }, 'What you said')
-          ),
         hint,
-        h('button', { class: 'save-note', type: 'button', hidden: true, onclick: save }, 'Save note')
+        h('button', { class: 'save-note', type: 'button', hidden: true, onclick: save }, 'Save note'),
+        id && h('button', { class: 'icon danger', type: 'button', 'aria-label': 'Delete note', onclick: remove }, '🗑')
       )
     ),
     h('div', { class: 'cam-bar' }, thumb, mic, plusMenu(id ? stagedFor(id) : DRAFT, id ? `edit:${id}` : 'capture'))
@@ -1056,7 +1081,11 @@ async function projectsView() {
   const counts = {};
   for (const n of notes) counts[n.projectId] = (counts[n.projectId] || 0) + 1;
   const imgCounts = {};
-  for (const i of images) imgCounts[i.projectId] = (imgCounts[i.projectId] || 0) + 1;
+  const pictures = {};
+  for (const i of images.sort((a, b) => b.createdAt - a.createdAt)) {
+    imgCounts[i.projectId] = (imgCounts[i.projectId] || 0) + 1;
+    if (!i.file) (pictures[i.projectId] ||= []).push(i);
+  }
 
   const groups = {};
   for (const c of CATEGORIES) (groups[c.group] ||= []).push(c);
@@ -1076,6 +1105,7 @@ async function projectsView() {
               { class: 'project-card', href: `#/project/${p.id}` },
               h('div', { class: 'pc-name' }, p.name),
               p.summary && h('div', { class: 'pc-summary' }, p.summary),
+              pictures[p.id] && h('div', { class: 'pc-pictures' }, pictures[p.id].slice(0, 4).map((i) => h('span', { class: 'tile' }, picture(i)))),
               h(
                 'div',
                 { class: 'pc-meta' },
@@ -1120,10 +1150,11 @@ async function projectsView() {
 async function projectView(id, tab = 'notes') {
   const project = await db.get('projects', id);
   if (!project) return h('main', { class: 'view' }, header('Not found', '#/projects'), h('p', {}, h('a', { href: '#/projects' }, 'Back to projects')));
-  const [notes, images, allProjects] = await Promise.all([db.byProject('notes', id), db.byProject('images', id), db.getAll('projects')]);
+  const [notes, allImages, allProjects] = await Promise.all([db.byProject('notes', id), db.getAll('images'), db.getAll('projects')]);
+  const images = allImages.filter((i) => i.projectId === id);
   const byId = Object.fromEntries(allProjects.map((p) => [p.id, p]));
-  const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
-  const boardNotes = notes.filter((n) => !(n.wordless && attachmentIds(n).some((x) => imagesById[x]))); // their pictures are already on the board
+  const imagesById = Object.fromEntries(allImages.map((i) => [i.id, i]));
+  const boardNotes = notes.filter((n) => !(n.wordless && attachmentIds(n).some((x) => imagesById[x]?.projectId === id))); // their pictures are already on the board
   const cat = categoryById(project.category);
 
   const catSelect = h(
@@ -1262,7 +1293,7 @@ function boardView(project, notes, images) {
     const store = it.type === 'image' ? 'images' : 'notes';
     const card =
       it.type === 'image'
-        ? h('div', { class: 'card card-image' }, it.rec.blob && !it.rec.file ? h('img', { src: imgURL(it.rec), alt: imgLabel(it.rec), draggable: false }) : h('div', { class: 'card-file' }, it.rec.file ? '📄' : '🖼'), (it.rec.caption || it.rec.file) && h('div', { class: 'card-caption' }, imgLabel(it.rec)))
+        ? h('div', { class: 'card card-image' }, it.rec.file ? h('div', { class: 'card-file' }, '📄') : picture(it.rec, { alt: imgLabel(it.rec), draggable: false }), (it.rec.caption || it.rec.file) && h('div', { class: 'card-caption' }, imgLabel(it.rec)))
         : h('div', { class: `card card-note kind-${it.rec.kind || 'idea'}` }, it.rec.title && h('strong', {}, it.rec.title), h('div', { class: 'card-text' }, it.rec.text));
     card.style.left = `${pos.x}px`;
     card.style.top = `${pos.y}px`;
@@ -1343,9 +1374,7 @@ function openImage(image) {
       { class: 'viewer' },
       image.file
         ? h('div', { class: 'viewer-file' }, h('span', { class: 'tile-icon' }, '📄'), h('strong', {}, image.file.name), h('span', { class: 'muted small' }, fmtSize(image.file.size)))
-        : image.blob
-          ? h('img', { src: imgURL(image), alt: imgLabel(image) })
-          : h('p', { class: 'muted' }, 'This picture has not downloaded yet.'),
+        : picture(image, { alt: imgLabel(image) }),
       h('time', { class: 'muted small' }, fmtTime(image.createdAt)),
       image.caption && h('h3', {}, image.caption),
       image.description && h('p', {}, image.description),
@@ -1407,13 +1436,13 @@ function searchInto(results) {
   // Reads fresh data on every search, so notes synced from other devices show up.
   return async (q) => {
     const mine = ++runId;
+    if (!q.trim()) return results.replaceChildren();
     const { projects, notes, images } = await loadAll();
     if (mine !== runId) return;
     const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
     const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     results.replaceChildren();
-    if (!terms.length) return;
     const match = (s) => terms.every((t) => s.toLowerCase().includes(t));
     const ps = projects.filter((p) => match(`${p.name} ${p.summary} ${categoryById(p.category).label}`));
     const ns = notes
@@ -1447,6 +1476,43 @@ const cachedModels = (p) => {
 };
 
 // Pick the AI provider, its key and its model.
+// [code for speech recognition, name in its own language, name in English]
+const LANGUAGES = [
+  ['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['en-AU', 'English (Australia)'], ['en-CA', 'English (Canada)'], ['en-IN', 'English (India)'],
+  ['zh-CN', '普通话（简体）', 'Mandarin, Simplified'], ['zh-TW', '國語（繁體）', 'Mandarin, Traditional'], ['zh-HK', '廣東話', 'Cantonese'],
+  ['ar-SA', 'العربية', 'Arabic'], ['ca-ES', 'Català', 'Catalan'], ['cs-CZ', 'Čeština', 'Czech'], ['da-DK', 'Dansk', 'Danish'], ['nl-NL', 'Nederlands', 'Dutch'],
+  ['fi-FI', 'Suomi', 'Finnish'], ['fr-FR', 'Français', 'French'], ['fr-CA', 'Français (Canada)', 'French, Canada'], ['de-DE', 'Deutsch', 'German'],
+  ['el-GR', 'Ελληνικά', 'Greek'], ['he-IL', 'עברית', 'Hebrew'], ['hi-IN', 'हिन्दी', 'Hindi'], ['hu-HU', 'Magyar', 'Hungarian'], ['id-ID', 'Bahasa Indonesia', 'Indonesian'],
+  ['it-IT', 'Italiano', 'Italian'], ['ja-JP', '日本語', 'Japanese'], ['ko-KR', '한국어', 'Korean'], ['ms-MY', 'Bahasa Melayu', 'Malay'], ['nb-NO', 'Norsk', 'Norwegian'],
+  ['pl-PL', 'Polski', 'Polish'], ['pt-BR', 'Português (Brasil)', 'Portuguese, Brazil'], ['pt-PT', 'Português (Portugal)', 'Portuguese, Portugal'], ['ro-RO', 'Română', 'Romanian'],
+  ['ru-RU', 'Русский', 'Russian'], ['es-ES', 'Español (España)', 'Spanish, Spain'], ['es-MX', 'Español (México)', 'Spanish, Mexico'], ['es-US', 'Español (EE. UU.)', 'Spanish, US'],
+  ['sv-SE', 'Svenska', 'Swedish'], ['th-TH', 'ไทย', 'Thai'], ['tr-TR', 'Türkçe', 'Turkish'], ['uk-UA', 'Українська', 'Ukrainian'], ['vi-VN', 'Tiếng Việt', 'Vietnamese'],
+];
+
+function languageSelect() {
+  const label = ([, own, english]) => (english ? `${english} · ${own}` : own);
+  const find = (code) => LANGUAGES.find(([c]) => c.toLowerCase() === code.toLowerCase());
+  const saved = localStorage.getItem('ic.lang') || '';
+  const known = find(saved);
+  const device = navigator.language || 'en-US';
+  const option = (value, text) => h('option', { value, selected: value === (known?.[0] ?? saved) }, text);
+  return h(
+    'select',
+    {
+      id: 'speech-language',
+      onchange: (e) => {
+        const code = e.target.value;
+        if (code) localStorage.setItem('ic.lang', code);
+        else localStorage.removeItem('ic.lang');
+        toast(code ? `Listening for ${label(find(code) || [code, code])}` : 'Using your device’s language');
+      },
+    },
+    option('', `Same as this device (${find(device) ? label(find(device)) : device})`),
+    LANGUAGES.map((l) => option(l[0], label(l))),
+    saved && !known && option(saved, saved) // typed by hand in an earlier version
+  );
+}
+
 function aiSection(keywordCount) {
   const p = getProvider();
   const info = PROVIDERS[p];
@@ -1477,8 +1543,14 @@ function aiSection(keywordCount) {
   const current = getModel(p);
   const modelSelect = h(
     'select',
-    { 'aria-label': 'Model', onchange: (e) => setModel(p, e.target.value) },
-    !models.length && h('option', { value: '' }, getKey(p) ? 'Tap “Save” to load models' : 'Add a key to load models'),
+    { 'aria-label': 'Model', onchange: (e) => {
+      if (!e.target.value) return;
+      setModel(p, e.target.value);
+      customModel.value = '';
+      showSorting();
+      toast(savedText());
+    } },
+    !models.length && h('option', { value: '' }, getKey(p) ? 'Tap “Save key and model” to load models' : 'Add a key to load models'),
     models.map((m) => h('option', { value: m.id, selected: m.id === current }, m.label)),
     current && !models.some((m) => m.id === current) ? h('option', { value: current, selected: true }, current) : null
   );
@@ -1491,28 +1563,35 @@ function aiSection(keywordCount) {
     'aria-label': 'Model ID',
   });
 
+  const sorting = h('p', { class: 'small', role: 'status' });
+  const showSorting = () => {
+    sorting.textContent = hasKey() ? `Now sorting with ${aiName()}.` : getModel(p) ? `${aiName()} is saved. Add a key to start sorting with it.` : '';
+  };
+  const savedText = () => (hasKey() ? `Saved. Sorting with ${aiName()}` : `Saved ${aiName()}. Add a key to use it`);
+  showSorting();
+
   const save = async () => {
     const key = keyInput.value.trim();
+    const hadKey = !!getKey(p);
     setKey(p, key);
+    const model = customModel.value.trim() || modelSelect.value;
+    if (model) setModel(p, model);
     if (!key) {
-      toast('Key removed');
+      toast(hadKey ? 'Key removed' : model ? savedText() : 'Add a key first');
       return render();
     }
-    if (customModel.value.trim()) setModel(p, customModel.value.trim());
     if (!info.models) {
       // Load the models this key can use, which also checks the key works.
       try {
         const list = await listModels(p, key);
         localStorage.setItem(`ic.models.${p}`, JSON.stringify(list));
-        if (!getModel(p) || !list.some((m) => m.id === getModel(p))) {
-          if (!customModel.value.trim()) setModel(p, suggestModel(p, list));
-        }
-        toast(`Key saved · ${list.length} models available`);
+        if (!getModel(p)) setModel(p, suggestModel(p, list)); // never replaces a choice
+        toast(savedText());
       } catch (e) {
         toast(`Key saved, but the model list failed to load: ${e.message}. You can type a model ID instead.`, 6000);
       }
     } else {
-      toast('Key saved');
+      toast(savedText());
     }
     render();
   };
@@ -1535,11 +1614,11 @@ function aiSection(keywordCount) {
     h(
       'div',
       { class: 'row' },
-      h('button', { class: 'primary', onclick: save }, 'Save'),
+      h('button', { class: 'primary', onclick: save }, 'Save key and model'),
       !info.models && getKey(p) ? h('button', { class: 'secondary', onclick: save }, '↻ Refresh models') : null,
       keywordCount && hasKey() ? h('button', { class: 'secondary', onclick: resortWithAI }, `Re-sort ${keywordCount} with ${PROVIDERS[p].short}`) : null
     ),
-    hasKey() && h('p', { class: 'small' }, `Now sorting with ${aiName()}.`)
+    sorting
   );
 }
 
@@ -1559,12 +1638,8 @@ async function accountView() {
       'section',
       { class: 'card-section' },
       h('h2', {}, 'Voice'),
-      h('label', { class: 'small muted' }, 'Speech language (e.g. en-US, zh-CN)'),
-      h('input', {
-        type: 'text',
-        value: localStorage.getItem('ic.lang') || navigator.language || 'en-US',
-        onchange: (e) => localStorage.setItem('ic.lang', e.target.value.trim()),
-      }),
+      h('label', { class: 'small muted', for: 'speech-language' }, 'Language you speak'),
+      languageSelect(),
       h('p', { class: 'muted small' }, SR ? 'If the big mic button ever stops working, the 🎤 on the iPhone keyboard always works in the text box.' : 'Live speech recognition is not available here, so use the 🎤 on the iPhone keyboard to dictate into the text box.')
     ),
     h(
