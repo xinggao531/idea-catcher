@@ -1,4 +1,4 @@
-// The train logo, and the pixel train at the top of the Thoughts screen. It pulls one
+// The pixel train at the top of the Thoughts screen. It pulls one
 // wagon for each of the latest notes, colored by the kind of note.
 
 // r body · d dark trim · w window · y brass · o outline
@@ -92,33 +92,4 @@ export function train(kinds) {
   track.setAttribute('aria-hidden', 'true');
   track.append(svg);
   return track;
-}
-
-/** The app's logo: a smiling engine with a thought cloud for smoke. */
-export function logo() {
-  const svg = shape('svg', { viewBox: '14 4 242 326', class: 'logo', role: 'img', 'aria-label': 'Train of Thought' });
-  const [amber, orange, yellow, navy] = ['#e8a24f', '#e18845', '#eebd5f', '#1d2a44'];
-  const circle = (cx, cy, r, fill) => shape('circle', { cx, cy, r, fill }, svg);
-  const path = (d, attrs) => shape('path', { d, ...attrs }, svg);
-  // cloud and puffs
-  path('M41 97a26 26 0 1 1 14-48a42 42 0 0 1 83-10a30 30 0 1 1 10 58z', { fill: amber });
-  path('M144 49q14 3 16 18', { fill: 'none', stroke: '#f3c988', 'stroke-width': 7, 'stroke-linecap': 'round' });
-  circle(155, 122, 15.5, amber);
-  circle(178.5, 149.5, 10.5, amber);
-  // chimney, boiler, cab
-  path('M178 173h36a4 4 0 0 1 4 4q0 7-6 8l-1 21h-31l-1-21q-6-1-6-8a4 4 0 0 1 4-4z', { fill: '#dc7f40' });
-  path('M130 204h100a22 22 0 0 1 22 22v51a22 22 0 0 1-22 22h-100z', { fill: yellow });
-  path('M133 204h7v95h-7z', { fill: '#d99a4c' });
-  path('M140 240h112v10h-112z', { fill: '#dc7f40' });
-  path('M57 155h35a38 38 0 0 1 38 38v106h-91a20 20 0 0 1-20-20v-86a38 38 0 0 1 38-38z', { fill: yellow });
-  // window and face
-  path('M56 176h34a16 16 0 0 1 16 16v20a8 8 0 0 1-8 8h-50a8 8 0 0 1-8-8v-20a16 16 0 0 1 16-16z', { fill: navy });
-  circle(51, 243, 6.2, navy);
-  circle(99, 243, 6.2, navy);
-  path('M68.5 248.5q6 7 12 0', { fill: 'none', stroke: navy, 'stroke-width': 3, 'stroke-linecap': 'round' });
-  for (const x of [66.5, 137, 205]) {
-    circle(x, 300, 27.5, orange);
-    circle(x, 300, 10, navy);
-  }
-  return svg;
 }
