@@ -3,7 +3,7 @@ import * as sync from './sync.js';
 import { openSketch, clearSketchDraft } from './sketch.js';
 import * as settings from './settings.js';
 import { TRAINS, avatar, photoOf } from './avatar.js';
-import { logo, train } from './train.js';
+import { train } from './train.js';
 import { CATEGORIES, KINDS, categoryById, organizeOffline } from './ai.js';
 import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, suggestModel } from './ai.js';
 
@@ -920,6 +920,9 @@ let saving = false; // a double tap must not save twice
 
 const autoTitle = (text) => organizeOffline({ text, projects: [] })[0].title;
 
+// The app's name as artwork. CSS shows the one that suits the theme.
+const wordmark = () => ['wordmark', 'wordmark-dark'].map((name) => h('img', { class: name, src: `icons/${name}.png`, alt: 'Train of Thought', width: '720', height: '139', decoding: 'sync' }));
+
 /** The new thought screen. With a note, the same screen edits it. */
 async function captureView(note) {
   const id = note?.id;
@@ -1029,6 +1032,7 @@ async function captureView(note) {
 
   const leave = async (e) => {
     e.preventDefault();
+    if (rec.on) return;
     if (isChanged() && !confirm('Discard your changes to this note?')) return;
     await discardEdit(id);
     location.hash = editBack;
@@ -1049,7 +1053,7 @@ async function captureView(note) {
       h(
         'div',
         { class: 'cam-brand' },
-        id ? h('button', { class: 'cam-back', type: 'button', 'aria-label': 'Back to thoughts', onclick: leave }, icon('back'), logo()) : ['wordmark', 'wordmark-dark'].map((name) => h('img', { class: name, src: `icons/${name}.png`, alt: 'Train of Thought', width: '720', height: '139', decoding: 'sync' })) // CSS shows the one that suits the theme
+        id ? h('button', { class: 'cam-back', type: 'button', 'aria-label': 'Back to thoughts', onclick: leave }, icon('back'), wordmark()) : wordmark()
       ),
       timer,
       accountLink()
