@@ -468,7 +468,7 @@ function startListening(textarea, onChange) {
   const session = (rec.session = {}); // a new recording replaces this one
   const active = () => rec.on && rec.session === session;
   let failures = 0; // in a row, without hearing anything
-  let heard = false;
+  let started = false; // the microphone is allowed and on
   const giveUp = (code) => {
     rec.on = false;
     toast(listenProblem(code), 9000);
@@ -483,7 +483,7 @@ function startListening(textarea, onChange) {
     let error = '';
     r.onresult = (e) => {
       if (rec.recognizer !== r) return;
-      heard = true;
+      started = true;
       failures = 0;
       let interim = '';
       sessionFinal = '';
@@ -495,6 +495,7 @@ function startListening(textarea, onChange) {
       rec.interim = sessionFinal + interim;
       onChange(rec.base + rec.finalText + rec.interim);
     };
+    r.onstart = r.onaudiostart = () => (started = true);
     r.onerror = (e) => {
       if (e.error === 'no-speech') return; // just a pause
       error = e.error || 'unknown';
@@ -525,9 +526,9 @@ function startListening(textarea, onChange) {
       giveUp(e.name || 'unknown');
     }
   };
-  // Some iPhones say they are listening but never send any words.
+  // Only when the microphone never came on: a quiet moment while it listens is fine.
   setTimeout(() => {
-    if (active() && !heard) toast("No words yet. If you're talking, close the app completely and open it again, or use the 🎤 on the keyboard.", 7000);
+    if (active() && !started) toast("The microphone hasn't started. Close the app completely and open it again, or use the 🎤 on the keyboard.", 7000);
   }, 10000);
   if (rec.recognizer && !rec.ended) {
     // The last recording is still finishing. Its words are already in the note.
