@@ -1544,7 +1544,6 @@ const keyState = (key, text) => h('span', { class: `key-state ${key ? 'on' : ''}
 function preferencesSummary(keywordCount) {
   const p = getProvider();
   const key = getKey(p);
-  const others = Object.keys(PROVIDERS).filter((o) => o !== p && getKey(o));
   const account = sync.getAccount();
 
   return h(
@@ -1557,7 +1556,6 @@ function preferencesSummary(keywordCount) {
       infoRow('AI provider', PROVIDERS[p].short),
       infoRow('Model', getModel(p) ? aiName().replace(`${PROVIDERS[p].short} · `, '') : 'Not chosen yet'),
       infoRow('API key', keyState(key, key ? `Key saved${key.length > 12 ? ` · ${key.slice(-4)}` : ''}` : 'No key yet')),
-      others.length > 0 && infoRow('Other keys saved', others.map((o) => PROVIDERS[o].short).join(', ')),
       keywordCount && hasKey() ? actionRow(`Re-sort ${keywordCount} with ${PROVIDERS[p].short}`, resortWithAI) : null
     ),
     !key && h('p', { class: 'group-note' }, 'Without a key, notes are sorted by keywords.'),
