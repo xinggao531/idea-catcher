@@ -24,13 +24,13 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 
 ## Accounts and where notes are stored
 
-- **Guest (no account):** everything stays in the browser on that device. Use Account › **Export backup** now and then.
+- **Guest (no account):** everything stays in the browser on that device. Use Account › **Export thoughts** now and then.
 - **With an account** (email and password; sign up from the main screen or the Account screen), pick where notes go:
   - **Train of Thought cloud:** synced across all your devices through the Train of Thought server. Edits upload a couple of seconds after you make them; other devices pick them up when the app opens or every minute while it's open. If the same note is edited on two devices, the latest edit wins.
   - **This device only:** nothing is uploaded.
   - Google Drive, Supabase and Notion are planned next.
 - Notes already on a device are added to the account when you sign in. Signing out uploads anything unsaved, then removes the notes from that device.
-- **Download my data** and **Delete account** are on the Account screen. Deleting removes the account, notes and screenshots from the server immediately.
+- **Export thoughts**, **Import thoughts** and **Delete account** are on the Account screen. Deleting removes the account, notes and screenshots from the server immediately.
 
 For guests, AI keys stay on the device. For signed-in users, settings (including AI keys) are saved in the account, encrypted in the database; the server only stores the keys and never calls an AI with them. See [privacy.html](privacy.html) and [terms.html](terms.html); review them before inviting other people, since they're a plain-language starting point, not legal advice.
 

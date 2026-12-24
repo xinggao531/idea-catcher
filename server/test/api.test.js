@@ -169,8 +169,6 @@ test('export and delete account', async () => {
   const api = client();
   await api('POST', '/api/signup', { email: 'bye@example.com', password: 'goodbye password' });
   await api('POST', '/api/sync/push', { changes: [{ store: 'notes', id: 'n9', updatedAt: 1, data: { id: 'n9', text: 'mine' } }] });
-  const exp = await api('GET', '/api/account/export');
-  assert.equal(exp.body.notes[0].text, 'mine');
   assert.equal((await api('POST', '/api/account/delete', { password: 'nope nope nope' })).status, 401);
   assert.equal((await api('POST', '/api/account/delete', { password: 'goodbye password' })).status, 200);
   assert.equal((await client()('POST', '/api/login', { email: 'bye@example.com', password: 'goodbye password' })).status, 401);
@@ -217,10 +215,8 @@ test('settings are saved per account, encrypted', async () => {
   await stranger('POST', '/api/signup', { email: 'stranger@example.com', password: 'not my settings' });
   assert.equal((await stranger('GET', '/api/account/settings')).body.settings, null);
 
-  const file = await api('GET', '/api/account/export');
-  assert.deepEqual(file.body.settings, { provider: 'openai', models: { openai: 'gpt-x' }, lang: 'zh-CN', apiKeysSavedFor: ['openai'] });
   for (const f of readdirSync(dir)) assert.ok(!readFileSync(join(dir, f)).includes('sk-very-secret'), `${f} shows the key`);
-  assert.ok(!log.includes('sk-very-secret') && !JSON.stringify(file.body).includes('sk-very-secret'));
+  assert.ok(!log.includes('sk-very-secret') && !JSON.stringify((await api('GET', '/api/me')).body).includes('sk-very-secret'));
   assert.equal(statSync(join(dir, 'settings.key')).mode & 0o777, 0o600);
 
   // Removing everything works, and deleting the account removes the row.

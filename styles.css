@@ -488,7 +488,6 @@ body.busy .busy-bar::after {
 .group-note { margin: 10px 4px 0; color: var(--muted); font-size: 14px; }
 .group-note.with-icon { display: flex; gap: 10px; }
 .info-icon { flex: none; width: 18px; height: 18px; border: 1.5px solid; border-radius: 50%; font-size: 12px; font-weight: 700; line-height: 15px; text-align: center; margin-top: 1px; }
-.prefs-unsaved { display: grid; gap: 10px; }
 .field { display: grid; gap: 8px; padding: 14px 0 16px; }
 .field label, .field-name { font-weight: 650; }
 .field p { margin: 0; }
@@ -504,3 +503,9 @@ body.busy .busy-bar::after {
 .text-link { color: var(--accent); }
 .steps { margin: 0; padding: 14px 0 14px 22px; }
 .legal { margin-top: 22px; }
+.prefs-head { display: flex; align-items: center; justify-content: space-between; margin-top: 22px; padding-left: 4px; }
+.prefs-head h2 { font-size: 20px; }
+.prefs-head + .group-head { margin-top: 2px; }
+.account-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.account-actions > button { padding-left: 8px; padding-right: 8px; }
+.sync-now.synced { color: var(--muted); }
