@@ -308,6 +308,7 @@ async function aiInput({ text, attachments, createdAt, projects }) {
 }
 
 async function sortText({ text, attachments, createdAt, projects }) {
+  if (navigator.onLine) await settingsReady();
   if (hasKey() && navigator.onLine) {
     try {
       return { items: await organizeWithAI(await aiInput({ text, attachments, createdAt, projects })), by: 'ai' };
@@ -420,6 +421,12 @@ async function resortWithAI() {
 }
 
 // Anything left pending (app closed mid-sort) gets filed on the next launch.
+// A signed-in user's API key arrives from their account shortly after the app
+// opens. Sorting waits for it, but not forever.
+let boot = null;
+let lastRefresh = null;
+const settingsReady = () => Promise.race([Promise.resolve(boot).then(() => lastRefresh), new Promise((r) => setTimeout(r, 8000))]);
+
 async function resumePending() {
   for (const n of await db.byProject('notes', PENDING)) filing = filing.then(() => fileNote(n));
 }
@@ -1072,7 +1079,7 @@ async function notesView() {
     header('Thoughts', '#/', accountLink()),
     [noteTrain(notes), notesTabs('notes')],
     guestCard(),
-    !hasKey() && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Notes are filed by keywords for now. Log in to sort them with AI.' : 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
+    settings.loaded() && !hasKey() && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Notes are filed by keywords for now. Log in to sort them with AI.' : 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
     pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
     all.length ? h('div', { class: 'notes' }, all.slice(0, notesShown).map((n) => noteCard(n, byId, imagesById))) : h('p', { class: 'muted center empty' }, 'Your thoughts will show up here, with the time you said them.'),
     all.length > notesShown &&
@@ -1552,7 +1559,7 @@ function guestAI() {
   };
   const removeKeys = async () => {
     if (!confirm('Remove the AI key from this device? Thoughts will be sorted by keywords.')) return;
-    await settings.save({ ...settings.current(), keys: {} }, { toAccount: false });
+    await settings.save({ ...settings.current(), keys: {} });
     toast('Key removed');
     render({ keepScroll: true });
   };
@@ -1573,6 +1580,7 @@ function guestAI() {
 function preferencesSummary(keywordCount) {
   const p = getProvider();
   const key = getKey(p);
+  const loaded = settings.loaded();
   const account = sync.getAccount();
 
   return h(
@@ -1587,10 +1595,10 @@ function preferencesSummary(keywordCount) {
           null,
           infoRow('AI provider', PROVIDERS[p].short),
           infoRow('Model', getModel(p) ? aiName().replace(`${PROVIDERS[p].short} · `, '') : 'Not chosen yet'),
-          infoRow('API key', keyState(key, key ? `Key saved${key.length > 12 ? ` · ${key.slice(-4)}` : ''}` : 'No key yet')),
+          infoRow('API key', !loaded ? (navigator.onLine ? 'Loading…' : 'Needs internet') : keyState(key, key ? `Key saved${key.length > 12 ? ` · ${key.slice(-4)}` : ''}` : 'No key yet')),
           keywordCount && hasKey() ? actionRow(`Re-sort ${keywordCount} with ${PROVIDERS[p].short}`, resortWithAI) : null
         ),
-        !key && h('p', { class: 'group-note' }, 'Without a key, notes are sorted by keywords.'),
+        loaded && !key && h('p', { class: 'group-note' }, 'Without a key, notes are sorted by keywords.'),
         ]),
     ...group('Language', null, infoRow('Spoken language', languageName(localStorage.getItem('ic.lang') || ''))),
     ...(account
@@ -1611,6 +1619,10 @@ function preferencesSummary(keywordCount) {
 
 /** The Edit preferences page. Nothing changes until Save changes. */
 function editPreferencesView() {
+  if (!settings.loaded()) {
+    // Editing before the account's settings are here could overwrite them.
+    return h('main', { class: 'view settings' }, header('Edit preferences', '#/account'), h('p', { class: 'muted', role: 'status' }, navigator.onLine ? 'Loading your preferences…' : 'Your preferences are in your account. Connect to the internet to edit them.'));
+  }
   settingsDraft ||= newDraft();
   const { draft } = settingsDraft;
   const account = sync.getAccount();
@@ -1635,13 +1647,13 @@ function editPreferencesView() {
 
   async function save() {
     const { storage, ...next } = draft;
-    if (account && storage === 'device' && account.storage !== 'device' && !confirm('Stop syncing? New notes and preferences stay on this device. What is already in the cloud stays there until you delete your account.')) return;
+    if (account && storage === 'device' && account.storage !== 'device' && !confirm('Stop syncing? New thoughts stay on this device. Thoughts already in the cloud stay there until you delete your account.')) return;
     saveButton.disabled = true;
     saveButton.textContent = 'Saving…';
     error.textContent = '';
     const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v));
     try {
-      await settings.save({ ...next, keys: filled(next.keys), models: filled(next.models) }, { toAccount: storage === 'cloud' });
+      await settings.save({ ...next, keys: filled(next.keys), models: filled(next.models) });
       if (account && storage !== account.storage) await sync.setStorage(storage);
     } catch (e) {
       error.textContent = `Not saved: ${navigator.onLine ? e.message : 'you seem to be offline'}. Your changes are still here, so you can try again.`;
@@ -1697,7 +1709,7 @@ function editPreferencesView() {
           close();
           draw();
         } }, 'Remove key'),
-        h('p', { class: 'muted small' }, 'Get a key at ', h('a', { class: 'text-link', href: `https://${info.keyUrl}`, target: '_blank', rel: 'noopener' }, info.keyUrl), `. Each note is one small request billed to your key, sent straight from this device to ${company}. ${draft.storage === 'cloud' ? 'In your account, the key is stored encrypted.' : 'The key is saved on this device only.'}`)
+        h('p', { class: 'muted small' }, 'Get a key at ', h('a', { class: 'text-link', href: `https://${info.keyUrl}`, target: '_blank', rel: 'noopener' }, info.keyUrl), `. Each note is one small request billed to your key, sent straight from this device to ${company}. ${account ? 'The key is saved encrypted in your account, not on this device.' : 'The key is saved on this device only.'}`)
       );
     });
   }
@@ -1772,8 +1784,8 @@ function editPreferencesView() {
           : []),
         account &&
           h('p', { class: 'group-note with-icon' }, h('span', { class: 'info-icon', 'aria-hidden': 'true' }, 'i'), h('span', {}, draft.storage === 'device'
-            ? 'Notes and preferences stay on this device. Anything already in your account stays there.'
-            : 'Notes and preferences are saved in your account, so all your devices can use them.')),
+            ? 'Thoughts stay on this device. Any already in your account stay there. Preferences are always saved in your account.'
+            : 'Thoughts are saved in your account, so all your devices can use them. Preferences are always saved there.')),
         error,
         h('div', { class: 'prefs-actions' }, h('button', { class: 'secondary', type: 'button', onclick: leave }, 'Cancel'), saveButton),
       ].filter(Boolean)
@@ -2129,7 +2141,7 @@ function accountActions(account) {
     });
   const signOut = async () => {
     const cloud = account.storage === 'cloud';
-    if (!confirm(cloud ? 'Sign out? Notes and preferences saved in your account will be removed from this device.' : 'Sign out? Your notes stay on this device.')) return;
+    if (!confirm(cloud ? 'Sign out? Notes and preferences saved in your account will be removed from this device.' : 'Sign out? Your notes stay on this device. Your preferences are saved in your account.')) return;
     try {
       await sync.signOut({ keepLocal: !cloud });
       settings.forget();
@@ -2293,16 +2305,18 @@ sync.onAccountChange((account) => {
 });
 // Pick up settings saved on another device.
 function refreshSettings() {
-  settings
+  lastRefresh = settings
     .refresh()
     .then((changed) => {
       if (!changed || draftChanged()) return;
       settingsDraft = null; // start again from the newer preferences
-      if (onAccountScreen()) render({ keepScroll: true });
+      // The Thoughts list offers AI sorting once it is known that there is no key.
+      if (onAccountScreen() || (!hasKey() && /^#\/(notes|projects)/.test(location.hash))) render({ keepScroll: true });
     })
-    .catch(() => {}); // offline: this device's copy keeps working
+    .catch(() => {}); // offline: tried again when the connection is back
 }
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshSettings());
+addEventListener('online', refreshSettings);
 sync.onSyncState(refreshSaveStatus);
 addEventListener('online', refreshSaveStatus);
 addEventListener('offline', refreshSaveStatus);
@@ -2312,7 +2326,8 @@ sync.onSynced(() => {
   if (onEditPrefs()) return;
   render();
 });
-sync.loadAccount().then(() => sync.startAutoSync());
+boot = sync.loadAccount();
+boot.then(() => sync.startAutoSync());
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -32,7 +32,7 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 - Notes already on a device are added to the account when you sign in. Signing out uploads anything unsaved, then removes the notes from that device.
 - **Export thoughts**, **Import thoughts** and **Delete account** are on the Account screen. Deleting removes the account, notes and screenshots from the server immediately.
 
-AI settings need an account (except on a copy without the server, where keys stay on the device). For signed-in users, settings (including AI keys) are saved in the account, encrypted in the database; the server only stores the keys and never calls an AI with them. See [privacy.html](privacy.html) and [terms.html](terms.html); review them before inviting other people, since they're a plain-language starting point, not legal advice.
+AI settings need an account (except on a copy without the server, where keys stay on the device). For signed-in users, settings (including AI keys) are saved in the account, encrypted in the database, and keys are not written to the device; the server only stores the keys and never calls an AI with them. See [privacy.html](privacy.html) and [terms.html](terms.html); review them before inviting other people, since they're a plain-language starting point, not legal advice.
 
 ## Choosing the AI
 

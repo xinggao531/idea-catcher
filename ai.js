@@ -142,7 +142,10 @@ try {
 } catch {}
 
 export const getProvider = () => (PROVIDERS[localStorage.getItem(LS.provider)] ? localStorage.getItem(LS.provider) : 'anthropic');
-export const getKey = (p = getProvider()) => localStorage.getItem(LS.key(p)) || '';
+// A signed-in user's keys come from their account and are only held in memory.
+let sessionKeys = null;
+export const useSessionKeys = (keys) => (sessionKeys = keys);
+export const getKey = (p = getProvider()) => (sessionKeys ? sessionKeys[p] : localStorage.getItem(LS.key(p))) || '';
 export const getModel = (p = getProvider()) => localStorage.getItem(LS.model(p)) || PROVIDERS[p].defaultModel;
 
 /** Ready to sort with AI: a key and a model for the chosen provider. */
