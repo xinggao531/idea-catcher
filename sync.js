@@ -137,8 +137,6 @@ export async function deleteAccount(password) {
   setAccount(null);
 }
 
-export const exportUrl = '/api/account/export';
-
 // ---------- sync ----------
 
 const wire = ({ _dirty, blob, ...rest }) => rest;
@@ -229,6 +227,13 @@ async function fetchMissing(onApplied) {
     }
   }
   if (failed) throw failed;
+}
+
+/** Online, the last sync worked, and nothing here is waiting to upload. */
+export async function isUpToDate() {
+  if (!navigator.onLine || syncState.error || !syncState.lastSync) return false;
+  for (const store of STORES) if ((await db.dirty(store)).some((r) => r.deleted || !isLocalOnly(r))) return false;
+  return true;
 }
 
 let running = null;

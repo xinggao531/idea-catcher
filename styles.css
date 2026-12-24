@@ -508,3 +508,4 @@ body.busy .busy-bar::after {
 .prefs-head + .group-head { margin-top: 2px; }
 .account-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .account-actions > button { padding-left: 8px; padding-right: 8px; }
+.sync-now.synced { color: var(--muted); }

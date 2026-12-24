@@ -317,33 +317,6 @@ const routes = {
     return { ok: true };
   },
 
-  'GET /api/account/export': ({ user, res }) => {
-    requireUser(user);
-    const records = db.prepare('SELECT store, id, updated_at, data FROM records WHERE user_id = ? AND deleted = 0').all(user.id);
-    const images = db.prepare('SELECT id, mime, bytes FROM image_blobs WHERE user_id = ?').all(user.id);
-    const { keys, ...settings } = savedSettings(user.id) || {}; // keys stay out: this file gets shared and stored anywhere
-    const out = {
-      app: 'idea-catcher',
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      account: { email: user.email, createdAt: new Date(user.created_at).toISOString(), photo: user.photo || null },
-      settings: { ...settings, apiKeysSavedFor: Object.keys(keys || {}) },
-      projects: [],
-      notes: [],
-      images: [],
-    };
-    const blobs = new Map(images.map((i) => [i.id, i]));
-    for (const r of records) {
-      const data = JSON.parse(r.data);
-      if (r.store === 'images') {
-        const b = blobs.get(r.id);
-        out.images.push({ ...data, dataURL: b ? `data:${b.mime};base64,${Buffer.from(b.bytes).toString('base64')}` : null });
-      } else out[r.store].push(data);
-    }
-    res.setHeader('Content-Disposition', `attachment; filename="train-of-thought-account-${new Date().toISOString().slice(0, 10)}.json"`);
-    return out;
-  },
-
   'POST /api/account/delete': async ({ user, req, res }) => {
     requireUser(user);
     limit(`delete:${user.id}`, 5, 15 * 60e3);

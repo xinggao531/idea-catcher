@@ -586,7 +586,10 @@ async function refreshSaveStatus() {
   const mine = ++statusRun;
   const labels = [...app.querySelectorAll('.saved-label')];
   const notes = await Promise.all(labels.map((el) => db.get('notes', el.dataset.note)));
+  const syncButton = app.querySelector('.sync-now');
+  const upToDate = syncButton && (await sync.isUpToDate());
   if (mine !== statusRun) return;
+  syncButton?.classList.toggle('synced', upToDate); // grey when there is nothing to do
   app.querySelector('.save-status')?.replaceWith(guestCard());
   app.querySelector('.sync-line')?.replaceWith(syncLine());
   labels.forEach((el, i) => notes[i] && el.replaceWith(savedLabel(notes[i])));
@@ -1565,7 +1568,7 @@ function preferencesSummary(keywordCount) {
           null,
           infoRow('Note storage', STORAGE_NAMES[account.storage]),
           account.storage === 'cloud' &&
-            h('div', { class: 'group-row' }, syncLine(), h('button', { class: 'link', type: 'button', onclick: async () => {
+            h('div', { class: 'group-row' }, syncLine(), h('button', { class: 'link sync-now', type: 'button', onclick: async () => {
               await sync.syncNow();
               toast(sync.syncState.error ? `Sync problem: ${sync.syncState.error}` : 'Up to date');
               render({ keepScroll: true });
@@ -1772,7 +1775,7 @@ async function accountView() {
     header('Account', accountBack),
     accountSection(),
     preferencesSummary(keywordCount),
-    ...group('Backup', null, actionRow('Export backup', async () => {
+    ...group('Backup', null, actionRow('Export thoughts', async () => {
       const data = await db.exportAll();
       const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
       const name = `train-of-thought-${new Date().toISOString().slice(0, 10)}.json`;
@@ -1783,25 +1786,25 @@ async function accountView() {
         const a = h('a', { href: URL.createObjectURL(blob), download: name });
         a.click();
       }
-    }), actionRow('Import backup', () => {
+    }), actionRow('Import thoughts', () => {
       const input = h('input', { type: 'file', accept: 'application/json,.json' });
       input.addEventListener('change', async () => {
         try {
           await db.importAll(JSON.parse(await input.files[0].text()));
-          toast('Backup imported');
+          toast('Thoughts imported');
           render();
         } catch (e) {
           toast(e.message, 4000);
         }
       });
       input.click();
-    }), account && h('a', { class: 'group-row action', href: sync.exportUrl, download: '' }, 'Download my data')),
+    })),
     h(
       'p',
       { class: 'group-note' },
       account?.storage === 'cloud'
-        ? 'Your notes are synced to your account. You can still save a backup file of what is on this device.'
-        : 'Notes live on this device only. Export a backup now and then (save it to Files or iCloud Drive).'
+        ? 'Your thoughts are synced to your account. Export saves a file with everything on this device, which you can import later.'
+        : 'Your thoughts live on this device only. Export them now and then, and save the file to Files or iCloud Drive.'
     ),
     ...group(
       'Delete',
