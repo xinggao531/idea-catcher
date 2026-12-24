@@ -129,6 +129,7 @@ function cleanSettings(s) {
     keys: perProvider(s.keys, /^[\x21-\x7e]{1,500}$/),
     models: perProvider(s.models, /^[\x21-\x7e]{1,200}$/),
     lang: value(s.lang, /^[A-Za-z0-9-]{2,35}$/),
+    theme: value(s.theme, /^(pine|cream|plum)$/),
   };
 }
 

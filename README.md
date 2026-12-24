@@ -48,7 +48,7 @@ For ChatGPT and Gemini you can also type a model ID. Every provider gets the sam
 
 | File | What it is |
 | --- | --- |
-| `index.html`, `styles.css` | Page shell and styles (light and dark mode) |
+| `index.html`, `styles.css` | Page shell and styles (three color themes) |
 | `sketch.js` | The drawing pad |
 | `avatar.js` | The profile photo, or one of nine little trains (`icons/train-*.png`) |
 | `train.js` | The logo, and the pixel train on the Thoughts screen |

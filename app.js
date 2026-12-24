@@ -32,6 +32,32 @@ function h(tag, attrs = {}, ...children) {
   return el;
 }
 
+// Line icons, on a 24 × 24 grid.
+const ICONS = {
+  back: 'M15 5l-7 7 7 7',
+  notes: 'M6 5h12a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8.5 3v4M12 3v4M15.5 3v4M8.5 11h7M8.5 14h7M8.5 17h7',
+  mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6',
+  plus: 'M12 4v16M4 12h16',
+  search: 'M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5L21 21',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  camera: 'M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 10a4 4 0 1 1 0 8 4 4 0 0 1 0-8z',
+  file: 'M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L10 17a1.7 1.7 0 0 1-2.4-2.4L15 7.3',
+  draw: 'M4 20l1-4.5L16.5 4a2 2 0 0 1 3 0l.5.5a2 2 0 0 1 0 3L8.500 19z',
+  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6',
+};
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', `i i-${name}`);
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
 function toast(msg, ms = 2600) {
   document.querySelectorAll('.toast').forEach((old) => old.remove());
   const t = h('div', { class: 'toast', role: 'status' }, msg);
@@ -45,20 +71,23 @@ function toast(msg, ms = 2600) {
 
 // ---------- formatting ----------
 
-function fmtTime(ts) {
+const fmtClock = (ts) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+function fmtDay(ts) {
   const d = new Date(ts);
   const now = new Date();
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  const sameDay = d.toDateString() === now.toDateString();
-  const yesterday = new Date(now - 864e5).toDateString() === d.toDateString();
-  if (sameDay) return `Today · ${time}`;
-  if (yesterday) return `Yesterday · ${time}`;
+  if (d.toDateString() === now.toDateString()) return 'Today';
+  if (new Date(now - 864e5).toDateString() === d.toDateString()) return 'Yesterday';
   const opts = { weekday: 'short', month: 'short', day: 'numeric' };
   if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
-  return `${d.toLocaleDateString([], opts)} · ${time}`;
+  return d.toLocaleDateString([], opts);
 }
 
-const KIND_LABEL = { idea: '💡 Idea', todo: '✅ To-do', reference: '🔖 Reference', question: '❓ Question', journal: '📝 Journal' };
+function fmtTime(ts) {
+  return `${fmtDay(ts)} · ${fmtClock(ts)}`;
+}
+
+const KIND_LABEL = { idea: 'Idea', todo: 'To-do', reference: 'Reference', question: 'Question', journal: 'Journal' };
 
 // ---------- data helpers ----------
 
@@ -579,20 +608,21 @@ const accountLink = () => {
 };
 
 function header(title, back, ...right) {
-  return h('header', { class: 'top' }, h('a', { class: 'icon', href: back, 'aria-label': 'Back' }, '‹'), h('h1', {}, title), h('div', { class: 'top-actions' }, ...right));
+  return h('header', { class: 'top' }, h('a', { class: 'icon', href: back, 'aria-label': 'Back' }, icon('back')), h('h1', {}, title), h('div', { class: 'top-actions' }, ...right));
 }
 
 // ---------- where notes are saved (sign-up prompts for guests, and per-note labels) ----------
 
 const usesCloud = () => sync.getAccount()?.storage === 'cloud';
 
+// On the list only a note still waiting to upload says so; the rest is in the note's ••• menu.
 function savedLabel(note) {
   const [text, title] = !usesCloud()
-    ? ['📱 On this device', 'Saved on this device only']
+    ? ['On this device', 'Saved on this device only']
     : note._dirty || note.updatedAt == null
-      ? ['⏳ Waiting to upload', 'Saved on this device, not in your account yet']
-      : ['☁️ In your account', 'Saved to your account'];
-  return h('span', { class: 'saved-label', 'data-note': note.id, title }, text);
+      ? ['Waiting to upload', 'Saved on this device, not in your account yet']
+      : ['In your account', 'Saved to your account'];
+  return h('span', { class: `saved-label ${text.startsWith('Waiting') ? 'waiting' : ''}`, 'data-note': note.id, title }, text);
 }
 
 function openAuth(mode) {
@@ -655,30 +685,55 @@ async function refreshSaveStatus() {
   labels.forEach((el, i) => notes[i] && el.replaceWith(savedLabel(notes[i])));
 }
 
-function noteCard(note, projectsById, imagesById, { showProject = true } = {}) {
+/** What ••• on a note offers. */
+function noteMenu(note, projectsById) {
+  const others = Object.values(projectsById)
+    .filter((p) => p.id !== note.projectId)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  overlay((close) => {
+    const move = async (e) => {
+      const id = e.target.value;
+      if (!id) return;
+      close();
+      const latest = (await db.get('notes', note.id)) || note;
+      await db.put('notes', { ...latest, projectId: id, organizedBy: 'manual' });
+      for (const { board: _, ...i } of await attachmentsOf(latest)) await db.put('images', { ...i, projectId: id, organizedBy: 'manual' });
+      await touchProject(id);
+      toast(`Moved to ${projectsById[id].name}`);
+      render({ keepScroll: true });
+    };
+    return h(
+      'div',
+      { class: 'note-menu' },
+      h('h3', {}, note.title || note.text.slice(0, 60) || 'Thought'),
+      h('p', { class: 'muted small' }, `${fmtTime(note.createdAt)} · `, savedLabel(note)),
+      h(
+        'section',
+        { class: 'group' },
+        actionRow('Edit', () => {
+          close();
+          location.hash = `#/note/${note.id}`;
+        }),
+        others.length &&
+          h(
+            'label',
+            { class: 'group-row' },
+            h('span', { class: 'row-name' }, 'Move to'),
+            h('select', { class: 'move', 'aria-label': 'Move to project', onchange: move }, h('option', { value: '' }, 'Choose a project'), others.map((p) => h('option', { value: p.id }, `${categoryById(p.category).emoji} ${p.name}`)))
+          ),
+        actionRow('Delete', async () => {
+          if (await askDeleteNote(note)) close();
+        }, true)
+      )
+    );
+  });
+}
+
+/** `dated`: the card says which day it's from; without it, the list has a heading for each day. */
+function noteCard(note, projectsById, imagesById, { showProject = true, dated = false } = {}) {
   const attachments = attachmentIds(note).map((id) => imagesById[id]).filter(Boolean);
-  const project = projectsById[note.projectId];
-  const cat = project && categoryById(project.category);
-  const menu = h(
-    'select',
-    {
-      class: 'move',
-      'aria-label': 'Move to project',
-      onchange: async (e) => {
-        if (!e.target.value) return;
-        await db.put('notes', { ...note, projectId: e.target.value, organizedBy: 'manual' });
-        for (const { board: _, ...i } of await attachmentsOf(note)) await db.put('images', { ...i, projectId: e.target.value, organizedBy: 'manual' });
-        await touchProject(e.target.value);
-        toast(`Moved to ${projectsById[e.target.value].name}`);
-        render();
-      },
-    },
-    h('option', { value: '' }, 'Move…'),
-    Object.values(projectsById)
-      .filter((p) => p.id !== note.projectId)
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .map((p) => h('option', { value: p.id }, `${categoryById(p.category).emoji} ${p.name}`))
-  );
+  const project = showProject && projectsById[note.projectId];
+  const name = note.title || 'note';
   return h(
     'article',
     {
@@ -687,41 +742,35 @@ function noteCard(note, projectsById, imagesById, { showProject = true } = {}) {
         if (!e.target.closest('a, button, select') && !String(getSelection())) location.hash = `#/note/${note.id}`;
       },
     },
-    h('a', { class: 'note-open', href: `#/note/${note.id}`, 'aria-label': `Edit ${note.title || 'note'}` },
     h(
-      'div',
-      { class: 'note-meta' },
-      h('time', { datetime: new Date(note.createdAt).toISOString() }, fmtTime(note.createdAt)),
-      h('span', { class: 'kind' }, KIND_LABEL[note.kind] || KIND_LABEL.idea)
+      'a',
+      { class: 'note-open', href: `#/note/${note.id}`, 'aria-label': `Edit ${name}` },
+      h('div', { class: 'note-meta' }, h('span', { class: 'kind' }, KIND_LABEL[note.kind] || KIND_LABEL.idea), ' · ', h('time', { datetime: new Date(note.createdAt).toISOString() }, (dated ? fmtTime : fmtClock)(note.createdAt))),
+      note.title && h('h3', {}, note.title),
+      note.text && h('p', { class: 'note-text' }, note.text)
     ),
-    note.title && h('h3', {}, note.title),
-    note.text && h('p', { class: 'note-text' }, note.text)
-    ),
+    h('button', { class: 'icon note-more', type: 'button', 'aria-label': `More for ${name}`, 'aria-haspopup': 'dialog', onclick: () => noteMenu(note, projectsById) }, icon('more')),
     attachments.length ? h('div', { class: 'tiles' }, attachments.map((i) => tile(i))) : null,
-    note.tags?.length ? h('div', { class: 'tags' }, note.tags.map((t) => h('span', { class: 'tag' }, `#${t}`))) : null,
-    savedLabel(note),
-    h(
-      'div',
-      { class: 'note-actions' },
-      showProject && project
-        ? h('a', { class: 'chip', href: `#/project/${project.id}` }, `${cat.emoji} ${project.name}`)
-        : h('span'),
+    (project || note.tags?.length) &&
       h(
         'div',
-        { class: 'row' },
-        menu,
-        h(
-          'button',
-          {
-            class: 'icon danger',
-            'aria-label': 'Delete note',
-            onclick: () => askDeleteNote(note),
-          },
-          '🗑'
-        )
-      )
-    )
+        { class: 'note-foot' },
+        project && h('a', { class: 'chip', href: `#/project/${project.id}` }, icon('folder'), h('span', {}, project.name)),
+        (note.tags || []).map((t) => h('span', { class: 'tag' }, `#${t}`))
+      ),
+    savedLabel(note)
   );
+}
+
+/** Notes, newest first, under a heading for each day. */
+function byDay(notes, card) {
+  const days = new Map();
+  for (const n of notes) {
+    const day = fmtDay(n.createdAt);
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push(n);
+  }
+  return [...days].map(([day, list]) => h('section', { class: 'day' }, h('h2', { class: 'day-title' }, day), h('div', { class: 'notes' }, list.map(card))));
 }
 
 // Redraws the attachments of the note being written, wherever the screen is now.
@@ -787,7 +836,7 @@ async function newDrawing(projectId, draftKey, extra = {}) {
 
 function plusMenu(projectId, sketchKey) {
   const wrap = h('div', { class: 'plus-wrap' });
-  const plus = h('button', { class: 'plus', type: 'button', 'aria-label': 'Add to this note', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => toggle() }, '＋');
+  const plus = h('button', { class: 'plus', type: 'button', 'aria-label': 'Attach to this note', 'aria-haspopup': 'menu', 'aria-expanded': 'false', onclick: () => toggle() }, icon('plus'), h('span', { class: 'cam-label' }, 'Attach'));
   let menu = null;
   const outside = (e) => !wrap.contains(e.target) && toggle(false);
   const escape = (e) => {
@@ -802,24 +851,24 @@ function plusMenu(projectId, sketchKey) {
     document.removeEventListener('keydown', escape);
     plus.setAttribute('aria-expanded', String(open));
     if (!open) return;
-    const item = (icon, label, action) =>
+    const item = (image, label, action) =>
       h('button', { type: 'button', role: 'menuitem', onclick: () => {
         toggle(false);
         action();
-      } }, h('span', { 'aria-hidden': 'true' }, icon), label);
+      } }, icon(image), label);
     menu = h(
       'div',
       { class: 'plus-menu', role: 'menu' },
-      item('📷', 'Take photo', async () => {
+      item('camera', 'Take photo', async () => {
         // On a phone this opens the camera; on a computer, the file picker.
         await addFiles(await pickFiles({ accept: 'image/*', capture: 'environment', multiple: false }), projectId);
         showDrafts();
       }),
-      item('📎', 'Upload files', async () => {
+      item('file', 'Upload files', async () => {
         await addFiles(await pickFiles(), projectId);
         showDrafts();
       }),
-      item('✏️', 'Draw', async () => {
+      item('draw', 'Draw', async () => {
         if (await newDrawing(projectId, sketchKey)) showDrafts();
       })
     );
@@ -839,19 +888,17 @@ function updateSaveButton() {
   screen.querySelector('.save-note').hidden = rec.on || !something || (!!screen.dataset.note && !screen.isChanged());
 }
 
-/** Like the camera's photo thumbnail: the latest note, and the way to all of them. */
-async function notesThumb() {
+/** The way to all thoughts, bottom left. It pulses while one is being sorted. */
+async function notesButton() {
   const notes = await db.getAll('notes');
   const latest = notes.reduce((a, b) => (a && a.createdAt >= b.createdAt ? a : b), null);
-  const shown = latest && (await attachmentsOf(latest)).find((i) => i.blob && !i.file);
-  const inside = shown ? picture(shown) : latest ? h('span', { class: 'thumb-text' }, (latest.title || latest.text || 'Note').slice(0, 40)) : h('span', { class: 'thumb-empty' }, '🗒️');
-  return h('a', { class: `notes-thumb ${notes.some((n) => n.projectId === PENDING) ? 'sorting' : ''}`, href: '#/notes', 'aria-label': 'Thoughts', 'data-latest': latest?.id || '' }, inside);
+  return h('a', { class: `notes-link ${notes.some((n) => n.projectId === PENDING) ? 'sorting' : ''}`, href: '#/notes', 'data-latest': latest?.id || '' }, icon('notes'), h('span', { class: 'cam-label' }, 'Thoughts'));
 }
 
 // Keeps the open capture screen current without touching what's being written or said.
 async function refreshCapture() {
-  const [fresh] = await Promise.all([notesThumb(), showDrafts(), refreshSaveStatus()]);
-  const old = app.querySelector('.notes-thumb');
+  const [fresh] = await Promise.all([notesButton(), showDrafts(), refreshSaveStatus()]);
+  const old = app.querySelector('.notes-link');
   if (!old) return;
   if (fresh.dataset.latest !== old.dataset.latest) fresh.classList.add('pop');
   old.replaceWith(fresh);
@@ -869,25 +916,11 @@ function fitCapture() {
   screen.style.transform = typing ? `translateY(${view.offsetTop}px)` : '';
 }
 
-function micIcon() {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6');
-  svg.append(path);
-  return svg;
-}
-
 let saving = false; // a double tap must not save twice
 
 const autoTitle = (text) => organizeOffline({ text, projects: [] })[0].title;
 
-/**
- * Laid out like the iPhone camera: canvas for the viewfinder, record for the shutter.
- * With a note, the same screen edits it.
- */
+/** The new thought screen. With a note, the same screen edits it. */
 async function captureView(note) {
   const id = note?.id;
   const kept = id && readEdits()[id];
@@ -895,7 +928,6 @@ async function captureView(note) {
   const ownTitle = note && note.title && !(note.wordless && note.organizedBy === 'keywords') && note.title !== autoTitle(note.text) ? note.title : '';
   const base = { title: ownTitle, text: note?.text || '' };
 
-  const placeholder = "What's your train of thought today? Record or type it here.";
   const keep = () => {
     if (!id) localStorage.setItem('ic.draft', textarea.value);
     else keepEdit(id, readEdit());
@@ -904,7 +936,7 @@ async function captureView(note) {
   const textarea = h('textarea', {
     class: 'draft',
     'aria-label': 'Note',
-    placeholder,
+    placeholder: id ? 'Write or speak freely.' : ' ', // a new note shows `prompt` instead
     value: id ? (kept || base).text : localStorage.getItem('ic.draft') || '',
     oninput: () => {
       if (!rec.on && rec.recognizer) rec.recognizer.onresult = null; // late words must not undo typing
@@ -913,6 +945,8 @@ async function captureView(note) {
     onfocus: fitCapture,
     onblur: fitCapture,
   });
+  const invite = h('p', {}, 'Write or speak freely.');
+  const prompt = !id && h('div', { class: 'prompt' }, h('h1', {}, 'What’s on your mind?'), invite); // hidden by CSS once there is text
   const title = id && h('input', { type: 'text', class: 'draft-title', 'aria-label': 'Title', placeholder: 'Title', value: (kept || base).title, oninput: keep, onfocus: fitCapture, onblur: fitCapture });
   const readEdit = () => ({ title: title.value, text: textarea.value, removed: readEdits()[id]?.removed || [] });
   const isChanged = () => {
@@ -920,7 +954,8 @@ async function captureView(note) {
     return now.title.trim() !== base.title || now.text.trim() !== base.text.trim() || now.removed.length > 0 || !!screen.querySelector('.draft-tile.added');
   };
   const draftTiles = h('div', { class: 'tiles draft-tiles', 'data-note': id });
-  const mic = h('button', { class: 'shutter', type: 'button', 'aria-label': 'Record' }, h('span', {}, micIcon()));
+  const micLabel = h('span', { class: 'cam-label' }, 'Record');
+  const mic = h('button', { class: 'shutter', type: 'button', 'aria-label': 'Record' }, h('span', { class: 'shutter-disc' }, icon('mic')), micLabel);
   const timer = h('span', { class: 'rec-time', role: 'timer', hidden: true });
   const hint = h('span', { class: 'rec-hint', role: 'status' });
 
@@ -958,7 +993,8 @@ async function captureView(note) {
     screen.classList.toggle('recording', on);
     mic.classList.toggle('on', on);
     mic.setAttribute('aria-label', on ? 'Stop recording' : 'Record');
-    textarea.placeholder = on ? 'Listening…' : placeholder;
+    micLabel.textContent = on ? 'Stop' : 'Record';
+    invite.textContent = on ? 'Listening…' : 'Write or speak freely.';
     hint.textContent = on ? 'Listening… tap ■ to stop' : '';
     timer.hidden = !on;
     clearInterval(ticking);
@@ -1001,7 +1037,7 @@ async function captureView(note) {
     const latest = (await db.get('notes', id)) || note;
     if (await askDeleteNote(latest)) location.hash = editBack;
   };
-  const thumb = await notesThumb();
+  const thumb = await notesButton();
   const project = id && (await db.get('projects', note.projectId));
 
   const screen = h(
@@ -1013,7 +1049,7 @@ async function captureView(note) {
       h(
         'div',
         { class: 'cam-brand' },
-        id ? h('button', { class: 'cam-back', type: 'button', 'aria-label': 'Back to thoughts', onclick: leave }, h('span', { 'aria-hidden': 'true' }, '‹'), logo()) : h('img', { class: 'wordmark', src: 'icons/wordmark.png', alt: 'Train of Thought', width: '720', height: '139', decoding: 'sync' })
+        id ? h('button', { class: 'cam-back', type: 'button', 'aria-label': 'Back to thoughts', onclick: leave }, icon('back'), logo()) : ['wordmark', 'wordmark-dark'].map((name) => h('img', { class: name, src: `icons/${name}.png`, alt: 'Train of Thought', width: '720', height: '139', decoding: 'sync' })) // CSS shows the one that suits the theme
       ),
       timer,
       accountLink()
@@ -1023,14 +1059,14 @@ async function captureView(note) {
       { class: 'canvas', 'aria-label': id ? 'Edit note' : 'New note' },
       project && h('p', { class: 'in-project' }, h('span', { class: 'chip' }, `${categoryById(project.category).emoji} ${project.name}`)),
       title,
-      textarea,
+      h('div', { class: 'draft-box' }, textarea, prompt),
       draftTiles,
       h(
         'div',
         { class: 'cam-strip' },
         hint,
         h('button', { class: 'save-note', type: 'button', hidden: true, onclick: save }, 'Save note'),
-        id && h('button', { class: 'icon danger', type: 'button', 'aria-label': 'Delete note', onclick: remove }, '🗑')
+        id && h('button', { class: 'icon danger', type: 'button', 'aria-label': 'Delete note', onclick: remove }, icon('trash'))
       )
     ),
     h('div', { class: 'cam-bar' }, thumb, mic, plusMenu(id ? stagedFor(id) : DRAFT, id ? `edit:${id}` : 'capture'))
@@ -1113,13 +1149,13 @@ function searchable(header, above, ...list) {
     set('');
     input.blur();
   } }, '✕');
-  const box = h('label', { class: 'search-box' }, h('span', { 'aria-hidden': 'true' }, '🔍'), input, clear);
+  const box = h('label', { class: 'search-box' }, icon('search'), input, clear);
   update();
   return h('main', { class: 'view' }, header, ...above, box, normal, results);
 }
 
-// One wagon for each of the five latest notes.
-const noteTrain = (notes) => train([...notes].sort((a, b) => b.createdAt - a.createdAt).slice(0, 5).map((n) => n.kind));
+// One wagon for each of the three latest notes.
+const noteTrain = (notes) => train([...notes].sort((a, b) => b.createdAt - a.createdAt).slice(0, 3).map((n) => n.kind));
 
 let notesShown = 50;
 async function notesView() {
@@ -1134,7 +1170,7 @@ async function notesView() {
     guestCard(),
     settings.loaded() && !hasKey() && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Notes are filed by keywords for now. Log in to sort them with AI.' : 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
     pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
-    all.length ? h('div', { class: 'notes' }, all.slice(0, notesShown).map((n) => noteCard(n, byId, imagesById))) : h('p', { class: 'muted center empty' }, 'Your thoughts will show up here, with the time you said them.'),
+    all.length ? h('div', {}, byDay(all.slice(0, notesShown), (n) => noteCard(n, byId, imagesById))) : h('p', { class: 'muted center empty' }, 'Your thoughts will show up here, with the time you said them.'),
     all.length > notesShown &&
       h('p', { class: 'center' }, h('button', { class: 'link', onclick: () => {
         notesShown += 50;
@@ -1205,7 +1241,7 @@ async function projectsView() {
             location.hash = `#/project/${p.id}`;
           },
         },
-        '＋'
+        icon('plus')
       ),
       accountLink()
     ),
@@ -1272,9 +1308,9 @@ async function projectView(id, tab = 'notes') {
       ? boardView(project, boardNotes, images)
       : h(
           'div',
-          { class: 'notes' },
+          {},
           notes.length
-            ? notes.sort((a, b) => b.createdAt - a.createdAt).map((n) => noteCard(n, byId, imagesById, { showProject: false }))
+            ? byDay(notes.sort((a, b) => b.createdAt - a.createdAt), (n) => noteCard(n, byId, imagesById, { showProject: false }))
             : h('p', { class: 'muted center empty' }, 'No notes yet.')
         );
 
@@ -1284,7 +1320,7 @@ async function projectView(id, tab = 'notes') {
     h(
       'header',
       { class: 'top' },
-      h('a', { class: 'icon', href: '#/projects', 'aria-label': 'Back' }, '‹'),
+      h('a', { class: 'icon', href: '#/projects', 'aria-label': 'Back' }, icon('back')),
       h(
         'h1',
         {
@@ -1314,12 +1350,12 @@ async function projectView(id, tab = 'notes') {
               location.hash = '#/projects';
             },
           },
-          '🗑'
+          icon('trash')
         )
       )
     ),
     h('div', { class: 'project-head' }, catSelect, project.summary && h('p', { class: 'summary' }, project.summary)),
-    h('div', { class: 'row project-actions' }, h('button', { class: 'secondary', onclick: addNote }, '＋ Note'), h('button', { class: 'secondary', onclick: uploadFiles }, '📎 Files'), h('button', { class: 'secondary', onclick: addDrawing }, '✏️ Draw')),
+    h('div', { class: 'row project-actions' }, h('button', { class: 'secondary', onclick: addNote }, icon('plus'), 'Note'), h('button', { class: 'secondary', onclick: uploadFiles }, icon('file'), 'Files'), h('button', { class: 'secondary', onclick: addDrawing }, icon('draw'), 'Draw')),
     tabs,
     body
   );
@@ -1527,7 +1563,7 @@ function searchInto(results) {
         h('h2', { class: 'section-title' }, 'Pictures, drawings and files'),
         h('div', { class: 'tiles' }, is.map((i) => tile(i)))
       );
-    if (ns.length) results.append(h('h2', { class: 'section-title' }, `Thoughts (${ns.length})`), ...ns.map((n) => noteCard(n, byId, imagesById)));
+    if (ns.length) results.append(h('h2', { class: 'section-title' }, `Thoughts (${ns.length})`), ...ns.map((n) => noteCard(n, byId, imagesById, { dated: true })));
   };
 }
 
@@ -1581,6 +1617,7 @@ function languageSelect(draft) {
 let settingsDraft = null;
 
 const EDIT_PREFS = '#/account/edit';
+const THEMES = { pine: 'Pine', cream: 'Cream', plum: 'Plum' };
 const STORAGE_NAMES = { cloud: 'Train of Thought cloud', device: 'This device only' };
 
 function newDraft() {
@@ -1653,6 +1690,7 @@ function preferencesSummary(keywordCount) {
         ),
         loaded && !key && h('p', { class: 'group-note' }, 'Without a key, notes are sorted by keywords.'),
         ]),
+    ...group('Appearance', null, infoRow('Theme', THEMES[window.theme.resolve(localStorage.getItem('ic.theme') || '')])),
     ...group('Language', null, infoRow('Spoken language', languageName(localStorage.getItem('ic.lang') || ''))),
     ...(account
       ? group(
@@ -1824,6 +1862,23 @@ function editPreferencesView() {
               modelField(),
               h('div', { class: 'field' }, h('span', { class: 'field-name' }, 'API key'), h('div', { class: 'key-box' }, keyState(key, keyText), h('button', { class: 'link', type: 'button', onclick: manageKey }, key ? 'Manage key' : 'Add key')))
             )),
+        ...group(
+          'Appearance',
+          null,
+          h(
+            'div',
+            { class: 'field' },
+            h('span', { class: 'field-name', id: 'theme-name' }, 'Theme'),
+            h('div', { class: 'theme-picks', role: 'group', 'aria-labelledby': 'theme-name' }, Object.entries(THEMES).map(([name, label]) =>
+              h('button', { class: 'theme-pick', type: 'button', 'data-theme': name, 'aria-pressed': String(name === window.theme.resolve(draft.theme)), onclick: () => {
+                draft.theme = name;
+                window.theme.apply(name);
+                draw();
+                form.querySelector(`[data-theme="${name}"]`).focus();
+              } }, h('span', { class: 'theme-sample', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('span', {}, label))
+            ))
+          )
+        ),
         ...group('Language', null, field('speech-language', 'Spoken language', languageSelect(draft), h('p', { class: 'muted small' }, SR ? 'Used for voice transcription.' : 'Live transcription is not available here, so use the 🎤 on the iPhone keyboard.'))),
         ...(account
           ? group(
@@ -2314,8 +2369,9 @@ async function render({ keepScroll = false, scrollTo } = {}) {
   const scroll = scrollTo ?? (keepScroll || route === 'project' ? window.scrollY : 0);
   const capturing = view.classList.contains('capture');
   document.body.classList.toggle('camera', capturing);
-  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) meta.content = capturing ? '#000000' : meta.media.includes('dark') ? '#16141a' : '#f7f3ec';
-  const newNote = ['notes', 'projects', 'project', 'search'].includes(route) && h('a', { class: 'new-note', href: '#/', 'aria-label': 'New note' }, '＋');
+  // The Edit preferences page previews a theme before it is saved.
+  window.theme.apply(route === 'account' && id === 'edit' && settingsDraft ? settingsDraft.draft.theme : undefined);
+  const newNote = ['notes', 'projects', 'project', 'search'].includes(route) && h('a', { class: 'new-note', href: '#/', 'aria-label': 'New note' }, icon('plus'));
   app.replaceChildren(...[view, newNote].filter(Boolean));
   // The account may have loaded while this screen was being built.
   app.querySelector('.account-link')?.replaceWith(accountLink());
@@ -2363,6 +2419,7 @@ function refreshSettings() {
     .then((changed) => {
       if (!changed || draftChanged()) return;
       settingsDraft = null; // start again from the newer preferences
+      window.theme.apply();
       // The Thoughts list offers AI sorting once it is known that there is no key.
       if (onAccountScreen() || (!hasKey() && /^#\/(notes|projects)/.test(location.hash))) render({ keepScroll: true });
     })

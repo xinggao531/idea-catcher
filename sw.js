@@ -2,7 +2,7 @@
 // with no signal. Notes captured offline are filed by keywords and can be
 // re-sorted with AI later from Account.
 
-const CACHE = 'idea-catcher-v21';
+const CACHE = 'idea-catcher-v22';
 const SHELL = [
   './',
   'index.html',
@@ -14,6 +14,7 @@ const SHELL = [
   'settings.js',
   'sketch.js',
   'avatar.js',
+  'theme.js',
   'train.js',
   'privacy.html',
   'terms.html',
@@ -23,6 +24,7 @@ const SHELL = [
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/wordmark.png',
+  'icons/wordmark-dark.png',
   'icons/train-1.png',
   'icons/train-2.png',
   'icons/train-3.png',
