@@ -199,14 +199,14 @@ test('settings are saved per account, encrypted', async () => {
   const who = { email: 'settings@example.com', password: 'remember my settings' };
   await api('POST', '/api/signup', who);
   assert.equal((await api('GET', '/api/account/settings')).body.settings, null);
-  const settings = { provider: 'openai', keys: { openai: 'sk-very-secret-1234' }, models: { openai: 'gpt-x' }, lang: 'zh-CN' };
+  const settings = { provider: 'openai', keys: { openai: 'sk-very-secret-1234' }, models: { openai: 'gpt-x' }, lang: 'zh-CN', theme: 'plum' };
   assert.equal((await api('POST', '/api/account/settings', { settings: { ...settings, extra: 'dropped' } })).status, 200);
   const other = client();
   await other('POST', '/api/login', who);
   const got = await other('GET', '/api/account/settings');
   assert.deepEqual(got.body.settings, settings);
   assert.equal(got.headers.get('cache-control'), 'no-store');
-  for (const bad of [null, 'x', { provider: 'nope' }, { keys: { openai: 'has space' } }, { keys: { openai: 'x'.repeat(501) } }, { lang: '<b>' }, { models: { gemini: 5 } }]) {
+  for (const bad of [null, 'x', { provider: 'nope' }, { keys: { openai: 'has space' } }, { keys: { openai: 'x'.repeat(501) } }, { lang: '<b>' }, { theme: 'neon' }, { models: { gemini: 5 } }]) {
     assert.equal((await api('POST', '/api/account/settings', { settings: bad })).status, 400);
   }
   assert.deepEqual((await api('GET', '/api/account/settings')).body.settings, settings);
@@ -221,7 +221,7 @@ test('settings are saved per account, encrypted', async () => {
 
   // Removing everything works, and deleting the account removes the row.
   await api('POST', '/api/account/settings', { settings: {} });
-  assert.deepEqual((await api('GET', '/api/account/settings')).body.settings, { provider: '', keys: {}, models: {}, lang: '' });
+  assert.deepEqual((await api('GET', '/api/account/settings')).body.settings, { provider: '', keys: {}, models: {}, lang: '', theme: '' });
   await api('POST', '/api/account/delete', { password: who.password });
   await api('POST', '/api/signup', who);
   assert.equal((await api('GET', '/api/account/settings')).body.settings, null);
