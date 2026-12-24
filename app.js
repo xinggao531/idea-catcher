@@ -1498,7 +1498,7 @@ const findLanguage = (code) => LANGUAGES.find(([c]) => c.toLowerCase() === code.
 function languageName(code) {
   const device = navigator.language || 'en-US';
   const named = (c) => (findLanguage(c) ? languageLabel(findLanguage(c)) : c);
-  return code ? named(code) : `Same as this device (${named(device)})`;
+  return code ? named(code) : `Device default · ${named(device)}`;
 }
 
 function languageSelect(draft) {
@@ -1513,27 +1513,39 @@ function languageSelect(draft) {
   );
 }
 
-// Unsaved changes while the settings are being edited; null when just looking.
-// Kept while the user visits another screen, but never written to storage.
+// Unsaved changes on the Edit preferences page; null when there are none.
+// Kept only in memory, never written to storage.
 let settingsDraft = null;
 
-function editSettings() {
+const EDIT_PREFS = '#/account/edit';
+const STORAGE_NAMES = { cloud: 'Train of Thought cloud', device: 'This device only' };
+
+function newDraft() {
   const s = settings.current();
-  settingsDraft = { ...s, provider: getProvider(), storage: sync.getAccount()?.storage };
-  render({ keepScroll: true });
+  const account = sync.getAccount();
+  const draft = { ...s, provider: getProvider(), storage: account?.storage, saveTo: settings.onDeviceOnly() ? 'device' : 'account' };
+  return { draft, original: JSON.stringify(draft) };
 }
+const draftChanged = () => !!settingsDraft && JSON.stringify(settingsDraft.draft) !== settingsDraft.original;
 
-function settingsSection(keywordCount) {
-  return h('section', { class: 'card-section settings-card' }, settingsDraft ? settingsForm(settingsDraft) : settingsSummary(keywordCount));
-}
+/** A titled group of rows. */
+const group = (title, action, ...rows) => [
+  h('div', { class: 'group-head' }, h('h2', { class: 'section-title' }, title), action),
+  h('section', { class: 'group' }, ...rows),
+];
+const editLink = (what) => h('a', { class: 'link', href: EDIT_PREFS, 'aria-label': `Edit ${what}` }, 'Edit');
+const infoRow = (name, ...value) => h('div', { class: 'group-row' }, h('span', { class: 'row-name' }, name), h('span', { class: 'row-value' }, ...value));
+const actionRow = (label, onclick, danger) => h('button', { type: 'button', class: `group-row action ${danger ? 'danger' : ''}`, onclick }, label);
+const keyState = (key, text) => h('span', { class: `key-state ${key ? 'on' : ''}` }, text);
 
-function settingsSummary(keywordCount) {
+/** What the preferences are now. Changing them happens on the Edit preferences page. */
+function preferencesSummary(keywordCount) {
   const p = getProvider();
   const key = getKey(p);
   const others = Object.keys(PROVIDERS).filter((o) => o !== p && getKey(o));
   const account = sync.getAccount();
-  const row = (name, value) => h('div', {}, h('dt', {}, name), h('dd', {}, value));
-  const saved = !account || settings.inAccount();
+  const deviceOnly = settings.onDeviceOnly();
+  const unsaved = account && !deviceOnly && !settings.inAccount();
 
   const saveNow = async (e) => {
     e.currentTarget.disabled = true;
@@ -1546,167 +1558,234 @@ function settingsSummary(keywordCount) {
     render({ keepScroll: true });
   };
 
-  return [
-    h('div', { class: 'settings-head' }, h('h2', {}, 'Settings'), h('button', { class: 'secondary', type: 'button', onclick: editSettings }, 'Edit')),
-    h(
-      'dl',
-      { class: 'settings-list' },
-      account && row('Notes stored in', account.storage === 'cloud' ? 'Train of Thought cloud' : 'This device only'),
-      row('AI that sorts your notes', PROVIDERS[p].short),
-      row('Model', getModel(p) ? aiName().replace(`${PROVIDERS[p].short} · `, '') : 'Not chosen yet'),
-      row('API key', key ? `Saved${key.length > 12 ? ` · ends in ${key.slice(-4)}` : ''}` : 'None yet, so notes are sorted by keywords'),
-      others.length > 0 && row('Other keys saved', others.map((o) => PROVIDERS[o].short).join(', ')),
-      row('Language you speak', languageName(localStorage.getItem('ic.lang') || ''))
+  return h(
+    'div',
+    { class: 'prefs' },
+    ...group(
+      'AI organization',
+      editLink('AI organization'),
+      infoRow('AI provider', PROVIDERS[p].short),
+      infoRow('Model', getModel(p) ? aiName().replace(`${PROVIDERS[p].short} · `, '') : 'Not chosen yet'),
+      infoRow('API key', keyState(key, key ? `Key saved${key.length > 12 ? ` · ${key.slice(-4)}` : ''}` : 'No key yet')),
+      others.length > 0 && infoRow('Other keys saved', others.map((o) => PROVIDERS[o].short).join(', ')),
+      keywordCount && hasKey() ? actionRow(`Re-sort ${keywordCount} with ${PROVIDERS[p].short}`, resortWithAI) : null
     ),
-    saved
-      ? h('p', { class: 'muted small', role: 'status' }, account ? '✓ Saved in your account' : 'Saved on this device only. Log in to keep your settings in your account.')
-      : h(
-          'div',
-          { class: 'settings-unsaved' },
-          h('p', { class: 'small', role: 'status' }, 'Some of these are only on this device. Save them to your account to use them everywhere and not lose them.'),
-          h('button', { class: 'primary', type: 'button', onclick: saveNow }, 'Save to my account')
-        ),
-    keywordCount && hasKey() ? h('div', { class: 'row' }, h('button', { class: 'secondary', onclick: resortWithAI }, `Re-sort ${keywordCount} with ${PROVIDERS[p].short}`)) : null,
-  ];
+    !key && h('p', { class: 'group-note' }, 'Without a key, notes are sorted by keywords.'),
+    ...group('Language', editLink('language'), infoRow('Spoken language', languageName(localStorage.getItem('ic.lang') || ''))),
+    ...(account
+      ? group(
+          'Storage & sync',
+          editLink('storage and sync'),
+          infoRow('Note storage', STORAGE_NAMES[account.storage]),
+          infoRow('Preferences', unsaved ? 'Not in your account yet' : deviceOnly ? 'Saved on this device only' : 'Saved to my account'),
+          account.storage === 'cloud' &&
+            h('div', { class: 'group-row' }, syncLine(), h('button', { class: 'link', type: 'button', onclick: async () => {
+              await sync.syncNow();
+              toast(sync.syncState.error ? `Sync problem: ${sync.syncState.error}` : 'Up to date');
+              render({ keepScroll: true });
+            } }, 'Sync now'))
+        )
+      : [h('p', { class: 'group-note' }, 'Preferences are saved on this device only. Log in to keep them in your account.')]),
+    unsaved &&
+      h(
+        'div',
+        { class: 'prefs-unsaved' },
+        h('p', { class: 'group-note', role: 'status' }, 'Some preferences are only on this device. Save them to your account to use them everywhere and not lose them.'),
+        h('button', { class: 'primary', type: 'button', onclick: saveNow }, 'Save to my account')
+      )
+  );
 }
 
-function settingsForm(draft) {
+/** The Edit preferences page. Nothing changes until Save changes. */
+function editPreferencesView() {
+  settingsDraft ||= newDraft();
+  const { draft } = settingsDraft;
   const account = sync.getAccount();
-  const form = h('form', { class: 'settings-form', onsubmit: (e) => {
+  const form = h('form', { class: 'prefs', onsubmit: (e) => {
     e.preventDefault();
     save();
   } });
   const error = h('p', { class: 'form-error', role: 'alert' });
-  const saveButton = h('button', { class: 'primary', type: 'submit' }, 'Save');
-  const close = () => {
+  const saveButton = h('button', { class: 'primary', type: 'submit' }, 'Save changes');
+  const leave = () => {
     settingsDraft = null;
-    render({ keepScroll: true });
+    location.hash = '#/account';
   };
+  let typingModel = false;
 
   /** Loads the models a key can use, which also checks the key works. */
-  async function loadModels(p) {
-    const list = await listModels(p, draft.keys[p]);
+  async function loadModels(p, key) {
+    const list = await listModels(p, key);
     localStorage.setItem(`ic.models.${p}`, JSON.stringify(list));
     if (!draft.models[p]) draft.models[p] = suggestModel(p, list); // never replaces a choice
   }
 
   async function save() {
-    const { storage, ...next } = draft;
-    const p = draft.provider;
-    const stopSync = account && storage === 'device' && account.storage !== 'device';
-    if (stopSync && !confirm('Stop syncing? New notes stay on this device. Notes already in the cloud stay there until you delete your account.')) return;
+    const { storage, saveTo, ...next } = draft;
+    if (account && storage === 'device' && account.storage !== 'device' && !confirm('Stop syncing? New notes stay on this device. Notes already in the cloud stay there until you delete your account.')) return;
     saveButton.disabled = true;
     saveButton.textContent = 'Saving…';
     error.textContent = '';
-    let warning = '';
-    if (!PROVIDERS[p].models && draft.keys[p] && (draft.keys[p] !== getKey(p) || !draft.models[p])) {
-      await loadModels(p).catch((e) => (warning = `Saved, but the model list failed to load: ${e.message}. You can type a model ID instead.`));
-      next.models = draft.models;
-    }
     const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v));
     try {
-      await settings.save({ ...next, keys: filled(next.keys), models: filled(next.models) });
+      await settings.save({ ...next, keys: filled(next.keys), models: filled(next.models) }, { deviceOnly: saveTo === 'device' });
       if (account && storage !== account.storage) await sync.setStorage(storage);
     } catch (e) {
       error.textContent = `Not saved: ${navigator.onLine ? e.message : 'you seem to be offline'}. Your changes are still here, so you can try again.`;
       saveButton.disabled = false;
-      saveButton.textContent = 'Save';
+      saveButton.textContent = 'Save changes';
       return;
     }
-    toast(warning || (hasKey() ? `Saved. Sorting with ${aiName()}` : 'Saved'), warning ? 6000 : undefined);
-    if (settingsDraft === draft) settingsDraft = null;
-    if (onAccountScreen()) render({ keepScroll: true });
+    toast(hasKey() ? `Saved. Sorting with ${aiName()}` : 'Saved');
+    if (settingsDraft?.draft !== draft) return;
+    if (onEditPrefs()) leave();
+    else settingsDraft = null;
   }
 
-  const draw = () => {
+  function manageKey() {
     const p = draft.provider;
     const info = PROVIDERS[p];
-    const models = cachedModels(p);
-    const chosen = draft.models[p] || info.defaultModel;
-    const storageOption = (value, title, detail) =>
-      h(
-        'label',
-        { class: 'choice' },
-        h('input', { type: 'radio', name: 'storage', value, checked: draft.storage === value, onchange: () => (draft.storage = value) }),
-        h('span', {}, h('strong', {}, title), h('br'), h('span', { class: 'muted small' }, detail))
+    const company = info.label.match(/\((.*)\)/)[1];
+    overlay((close) => {
+      const input = h('input', { id: 'api-key', type: 'password', autocomplete: 'off', placeholder: info.keyHint, 'aria-label': `${info.short} API key`, required: true });
+      const problem = h('p', { class: 'form-error', role: 'alert' });
+      const button = h('button', { class: 'primary', type: 'submit' }, 'Use this key');
+      let tried = '';
+      return h(
+        'form',
+        { class: 'viewer', onsubmit: async (e) => {
+          e.preventDefault();
+          const key = input.value.trim();
+          if (!key) return;
+          if (!info.models && tried !== key) {
+            button.disabled = true;
+            problem.textContent = '';
+            try {
+              await loadModels(p, key);
+            } catch (err) {
+              tried = key;
+              problem.textContent = `${info.short} didn't accept this key or couldn't be reached: ${err.message}`;
+              button.textContent = 'Use it anyway';
+              button.disabled = false;
+              return;
+            }
+          }
+          draft.keys[p] = key;
+          close();
+          draw();
+        } },
+        h('h3', {}, `${info.short} API key`),
+        h('p', { class: 'muted small' }, draft.keys[p] ? 'A key is set. Paste a new one to replace it.' : `Paste your key from ${company}.`),
+        input,
+        problem,
+        button,
+        draft.keys[p] && h('button', { class: 'danger-btn', type: 'button', onclick: () => {
+          draft.keys[p] = '';
+          close();
+          draw();
+        } }, 'Remove key'),
+        h('p', { class: 'muted small' }, 'Get a key at ', h('a', { class: 'text-link', href: `https://${info.keyUrl}`, target: '_blank', rel: 'noopener' }, info.keyUrl), `. Each note is one small request billed to your key, sent straight from this device to ${company}. ${account ? 'In your account, the key is stored encrypted.' : 'The key is saved on this device only.'}`)
       );
-    const modelSelect = h(
-      'select',
-      { 'aria-label': 'Model', onchange: (e) => {
-        if (!e.target.value) return;
-        draft.models[p] = e.target.value;
-        customModel.value = '';
-      } },
-      !models.length && !chosen && h('option', { value: '' }, 'Models load when you save a key'),
-      models.length > 0 && !chosen && h('option', { value: '' }, 'Choose a model'),
-      models.map((m) => h('option', { value: m.id, selected: m.id === chosen }, m.label)),
-      chosen && !models.some((m) => m.id === chosen) ? h('option', { value: chosen, selected: true }, chosen) : null
-    );
-    const customModel = h('input', {
+    });
+  }
+
+  const field = (id, label, ...control) => h('div', { class: 'field' }, h('label', { for: id }, label), ...control);
+  const choices = (id, value, options, onpick) =>
+    h('select', { id, onchange: (e) => onpick(e.target.value) }, options.map(([v, text, disabled]) => h('option', { value: v, selected: v === value, disabled: !!disabled }, text)));
+
+  function modelField() {
+    const p = draft.provider;
+    const info = PROVIDERS[p];
+    const models = cachedModels(p).map((m) => [m.id, m.label.split(' · ')[0]]);
+    const chosen = draft.models[p] || info.defaultModel;
+    const about = cachedModels(p).find((m) => m.id === chosen)?.label.split(' · ')[1]; // e.g. "fast, about half the cost"
+    if (chosen && !models.some(([id]) => id === chosen)) models.push([chosen, chosen]);
+    if (!chosen) models.unshift(['', draft.keys[p] ? 'Choose a model' : 'Add a key to see the models']);
+    if (!info.models) models.push(['__type', 'Type a model ID…']);
+    const typed = h('input', {
       type: 'text',
-      placeholder: 'Or type a model ID',
+      value: chosen,
+      placeholder: 'Model ID',
       autocapitalize: 'off',
       autocorrect: 'off',
       spellcheck: false,
       'aria-label': 'Model ID',
-      oninput: (e) => (draft.models[p] = e.target.value.trim() || modelSelect.value),
+      oninput: (e) => (draft.models[p] = e.target.value.trim()),
     });
+    return field(
+      'ai-model',
+      'Model',
+      choices('ai-model', typingModel ? '__type' : chosen, models, (v) => {
+        typingModel = v === '__type';
+        if (!typingModel) draft.models[p] = v;
+        draw();
+        if (typingModel) form.querySelector('[aria-label="Model ID"]').select();
+      }),
+      typingModel && typed,
+      !typingModel && about && h('p', { class: 'muted small' }, `${about[0].toUpperCase()}${about.slice(1)}.`)
+    );
+  }
 
+  const checked = new Set();
+  function draw() {
+    const p = draft.provider;
+    const key = draft.keys[p];
+    const keyText = !key ? 'No key yet' : key === getKey(p) ? 'Key saved' : 'New key, not saved yet';
     form.replaceChildren(
       ...[
-        h('h2', {}, 'Edit settings'),
-        account && h('h3', { class: 'subhead' }, 'Where your notes are stored'),
-        account && storageOption('cloud', 'Train of Thought cloud', 'Synced across your devices. Stored on the Train of Thought server.'),
-        account && storageOption('device', 'This device only', 'Notes stay in this browser and are not uploaded.'),
-        account && h('p', { class: 'muted small' }, 'Google Drive, Supabase and Notion are coming next.'),
-        h('h3', { class: 'subhead' }, 'AI that sorts your notes'),
-        h(
-          'div',
-          { class: 'tabs', role: 'radiogroup', 'aria-label': 'AI provider' },
-          Object.entries(PROVIDERS).map(([id, prov]) =>
-            h('button', { type: 'button', class: `tab ${id === p ? 'active' : ''}`, role: 'radio', 'aria-checked': id === p ? 'true' : 'false', onclick: () => {
-              draft.provider = id;
-              draw();
-            } }, prov.short)
-          )
+        ...group(
+          'AI organization',
+          null,
+          field('ai-provider', 'AI provider', choices('ai-provider', p, Object.entries(PROVIDERS).map(([id, info]) => [id, info.short]), (v) => {
+            draft.provider = v;
+            typingModel = false;
+            draw();
+          })),
+          modelField(),
+          h('div', { class: 'field' }, h('span', { class: 'field-name' }, 'API key'), h('div', { class: 'key-box' }, keyState(key, keyText), h('button', { class: 'link', type: 'button', onclick: manageKey }, key ? 'Manage key' : 'Add key')))
         ),
-        h('label', { class: 'small muted', for: 'api-key' }, `${info.label} API key`),
-        h('input', { id: 'api-key', type: 'password', autocomplete: 'off', placeholder: info.keyHint, value: draft.keys[p] || '', 'aria-label': `${info.short} API key`, oninput: (e) => (draft.keys[p] = e.target.value.trim()) }),
-        h('label', { class: 'small muted' }, 'Model'),
-        modelSelect,
-        !info.models && customModel,
-        !info.models && h('div', { class: 'row' }, h('button', { type: 'button', class: 'secondary', onclick: async (e) => {
-          if (!draft.keys[p]) return toast('Add a key first');
-          e.currentTarget.disabled = true;
-          try {
-            await loadModels(p);
-            toast('Models loaded');
-          } catch (err) {
-            toast(`The model list failed to load: ${err.message}`, 5000);
-          }
-          if (draft.provider === p) draw();
-        } }, '↻ Load models')),
-        h(
-          'p',
-          { class: 'muted small' },
-          `Used to sort notes into projects, clean up dictation and read pictures and drawings. ${account ? 'Your key is saved encrypted in your account, so all your devices can use it.' : 'Your key is saved on this device only.'} Notes go straight from this device to ${info.label.match(/\((.*)\)/)[1]}. Get a key at ${info.keyUrl}. Each note is one small request billed to your key.`
-        ),
-        h('h3', { class: 'subhead' }, 'Voice'),
-        h('label', { class: 'small muted', for: 'speech-language' }, 'Language you speak'),
-        languageSelect(draft),
-        h('p', { class: 'muted small' }, SR ? 'If the big mic button ever stops working, the 🎤 on the iPhone keyboard always works in the text box.' : 'Live speech recognition is not available here, so use the 🎤 on the iPhone keyboard to dictate into the text box.'),
+        ...group('Language', null, field('speech-language', 'Spoken language', languageSelect(draft), h('p', { class: 'muted small' }, SR ? 'Used for voice transcription.' : 'Live transcription is not available here, so use the 🎤 on the iPhone keyboard.'))),
+        ...(account
+          ? group(
+              'Storage & sync',
+              null,
+              field('note-storage', 'Note storage', choices('note-storage', draft.storage, [...Object.entries(STORAGE_NAMES), ['', 'Google Drive, Supabase, Notion: coming later', true]], (v) => (draft.storage = v))),
+              field('save-to', 'Save preferences to', choices('save-to', draft.saveTo, [['account', 'My account'], ['device', 'This device only']], (v) => {
+                draft.saveTo = v;
+                draw();
+              }))
+            )
+          : []),
+        account &&
+          h('p', { class: 'group-note with-icon' }, h('span', { class: 'info-icon', 'aria-hidden': 'true' }, 'i'), h('span', {}, draft.saveTo === 'device'
+            ? 'Changes here stay on this device. Preferences already in your account stay there for your other devices.'
+            : 'Storage changes may affect where your notes are available.')),
         error,
-        h('div', { class: 'row settings-actions' }, h('button', { class: 'secondary', type: 'button', onclick: close }, 'Cancel'), saveButton),
+        h('div', { class: 'prefs-actions' }, h('button', { class: 'secondary', type: 'button', onclick: leave }, 'Cancel'), saveButton),
       ].filter(Boolean)
     );
-  };
+    // Bring the model list up to date once per provider; a failure keeps the old list.
+    if (!PROVIDERS[p].models && key && !checked.has(p)) {
+      checked.add(p);
+      loadModels(p, key)
+        .then(() => draft.provider === p && !typingModel && !form.contains(document.activeElement) && draw())
+        .catch(() => {});
+    }
+  }
   draw();
-  return form;
+
+  const top = header('Edit preferences', '#/account');
+  top.querySelector('a').onclick = (e) => {
+    e.preventDefault();
+    if (!draftChanged() || confirm('Leave without saving your changes?')) leave();
+  };
+  return h('main', { class: 'view settings' }, top, form);
 }
 
 async function accountView() {
   const unsorted = await keywordFiled();
   const keywordCount = unsorted.notes.length + unsorted.images.length;
+  const account = sync.getAccount();
   const isStandalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 
   return h(
@@ -1714,88 +1793,66 @@ async function accountView() {
     { class: 'view settings' },
     header('Account', accountBack),
     accountSection(),
-    settingsSection(keywordCount),
+    preferencesSummary(keywordCount),
+    ...group('Backup', null, actionRow('Export backup', async () => {
+      const data = await db.exportAll();
+      const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+      const name = `train-of-thought-${new Date().toISOString().slice(0, 10)}.json`;
+      const file = new File([blob], name, { type: 'application/json' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file] }).catch(() => {});
+      } else {
+        const a = h('a', { href: URL.createObjectURL(blob), download: name });
+        a.click();
+      }
+    }), actionRow('Restore backup', () => {
+      const input = h('input', { type: 'file', accept: 'application/json,.json' });
+      input.addEventListener('change', async () => {
+        try {
+          await db.importAll(JSON.parse(await input.files[0].text()));
+          toast('Backup restored');
+          render();
+        } catch (e) {
+          toast(e.message, 4000);
+        }
+      });
+      input.click();
+    })),
     h(
-      'section',
-      { class: 'card-section' },
-      h('h2', {}, 'Backup'),
-      h(
-        'p',
-        { class: 'muted small' },
-        sync.getAccount()?.storage === 'cloud'
-          ? 'Your notes are synced to your account. You can still save a backup file of what is on this device.'
-          : 'Notes live on this device only. Export a backup now and then (save it to Files or iCloud Drive), or create an account above.'
-      ),
-      h(
-        'div',
-        { class: 'row' },
-        h(
-          'button',
-          {
-            class: 'secondary',
-            onclick: async () => {
-              const data = await db.exportAll();
-              const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-              const name = `train-of-thought-${new Date().toISOString().slice(0, 10)}.json`;
-              const file = new File([blob], name, { type: 'application/json' });
-              if (navigator.canShare?.({ files: [file] })) {
-                await navigator.share({ files: [file] }).catch(() => {});
-              } else {
-                const a = h('a', { href: URL.createObjectURL(blob), download: name });
-                a.click();
-              }
-            },
-          },
-          'Export backup'
-        ),
-        h(
-          'button',
-          {
-            class: 'secondary',
-            onclick: () => {
-              const input = h('input', { type: 'file', accept: 'application/json,.json' });
-              input.addEventListener('change', async () => {
-                try {
-                  await db.importAll(JSON.parse(await input.files[0].text()));
-                  toast('Backup restored');
-                  render();
-                } catch (e) {
-                  toast(e.message, 4000);
-                }
-              });
-              input.click();
-            },
-          },
-          'Restore backup'
-        )
-      ),
-      h(
-        'button',
-        {
-          class: 'danger-btn',
-          onclick: async () => {
-            const cloud = sync.getAccount()?.storage === 'cloud';
-            if (!confirm(cloud ? 'Delete ALL projects, notes and images, here and on all your devices?' : 'Delete ALL projects, notes and images on this device?')) return;
-            if (!confirm('Really? This cannot be undone.')) return;
-            if (cloud) {
-              // Tombstones, so the deletes sync to the cloud and other devices.
-              for (const store of ['projects', 'notes', 'images']) for (const r of await db.getAll(store)) await db.remove(store, r.id);
-            } else await db.clearAll();
-            toast('Everything deleted');
-            render();
-          },
-        },
-        'Delete all notes'
-      )
+      'p',
+      { class: 'group-note' },
+      account?.storage === 'cloud'
+        ? 'Your notes are synced to your account. You can still save a backup file of what is on this device.'
+        : 'Notes live on this device only. Export a backup now and then (save it to Files or iCloud Drive).'
+    ),
+    ...(account ? accountActions(account) : []),
+    ...group(
+      'Delete',
+      null,
+      actionRow('Delete all notes', async () => {
+        const cloud = sync.getAccount()?.storage === 'cloud';
+        if (!confirm(cloud ? 'Delete ALL projects, notes and images, here and on all your devices?' : 'Delete ALL projects, notes and images on this device?')) return;
+        if (!confirm('Really? This cannot be undone.')) return;
+        if (cloud) {
+          // Tombstones, so the deletes sync to the cloud and other devices.
+          for (const store of ['projects', 'notes', 'images']) for (const r of await db.getAll(store)) await db.remove(store, r.id);
+        } else await db.clearAll();
+        toast('Everything deleted');
+        render();
+      }, true),
+      account && actionRow('Delete account', deleteAccountSheet, true)
     ),
     !isStandalone &&
       h(
-        'section',
-        { class: 'card-section' },
-        h('h2', {}, 'Put it on your Home Screen'),
-        h('ol', {}, h('li', {}, 'Open this page in Safari.'), h('li', {}, 'Tap the Share button, then “Add to Home Screen”.'), h('li', {}, 'Open Train of Thought from its icon; it runs full screen like an app.'))
+        'div',
+        {},
+        ...group(
+          'Put it on your Home Screen',
+          null,
+          h('ol', { class: 'steps' }, h('li', {}, 'Open this page in Safari.'), h('li', {}, 'Tap the Share button, then “Add to Home Screen”.'), h('li', {}, 'Open Train of Thought from its icon; it runs full screen like an app.'))
+        )
       ),
-    h('p', { class: 'muted small center' }, h('a', { href: 'privacy.html' }, 'Privacy'), ' · ', h('a', { href: 'terms.html' }, 'Terms'))
+    h('p', { class: 'muted small center legal' }, h('a', { href: 'privacy.html' }, 'Privacy'), ' · ', h('a', { href: 'terms.html' }, 'Terms'))
   );
 }
 
@@ -2026,113 +2083,70 @@ function accountSection() {
         )
       )
     ),
+    // Without email sending there is no link to wait for, so nothing to ask.
     account.verified
-      ? h('p', { class: 'small' }, '✓ Email confirmed')
-      : h(
-          'p',
-          { class: 'small' },
-          'Please confirm your email: we sent you a link. ',
-          h(
-            'button',
-            {
-              class: 'link',
-              onclick: async () => {
-                try {
-                  const r = await sync.resendVerification();
-                  toast(r.alreadyVerified ? 'Already confirmed' : r.sent === false ? "The server couldn't send email yet." : 'Link sent. Check your inbox.', 4000);
-                } catch (e) {
-                  toast(e.message, 4000);
-                }
-              },
-            },
-            'Send it again'
-          ),
-          !account.emailConfigured && h('span', { class: 'muted' }, ' (Email sending is not set up on the server yet.)')
-        ),
-    account.storage === 'cloud' &&
-      h(
-        'div',
-        { class: 'row' },
-        syncLine(),
-        h(
-          'button',
-          {
-            class: 'link',
-            onclick: async () => {
-              await sync.syncNow();
-              toast(sync.syncState.error ? `Sync problem: ${sync.syncState.error}` : 'Up to date');
-              render();
-            },
-          },
-          'Sync now'
-        )
-      ),
-    h(
-      'div',
-      { class: 'row' },
-      h('a', { class: 'secondary btn-link', href: sync.exportUrl, download: '' }, 'Download my data'),
-      h(
-        'button',
-        {
-          class: 'secondary',
-          onclick: () =>
-            passwordSheet({
-              title: 'Change password',
-              fields: [
-                { label: 'Current password', autocomplete: 'current-password' },
-                { label: 'New password (at least 10 characters)', autocomplete: 'new-password' },
-              ],
-              submit: 'Change password',
-              onSubmit: async ([current, next]) => {
-                await sync.changePassword(current, next);
-                toast('Password changed. Other devices were signed out.', 4000);
-              },
-            }),
-        },
-        'Change password'
-      ),
-      h(
-        'button',
-        {
-          class: 'secondary',
-          onclick: async () => {
-            const cloud = account.storage === 'cloud';
-            if (!confirm(cloud ? 'Sign out? Your notes and settings are saved in your account and will be removed from this device.' : 'Sign out? Your notes stay on this device. Your settings are saved in your account.')) return;
+      ? h('p', { class: 'small muted' }, '✓ Email confirmed')
+      : account.emailConfigured &&
+          h('p', { class: 'small' }, 'Please confirm your email: we sent you a link. ', h('button', { class: 'link', type: 'button', onclick: async () => {
             try {
-              await sync.signOut({ keepLocal: !cloud });
-              settings.forget();
-              toast('Signed out');
+              const r = await sync.resendVerification();
+              toast(r.alreadyVerified ? 'Already confirmed' : r.sent === false ? "The server couldn't send email yet." : 'Link sent. Check your inbox.', 4000);
             } catch (e) {
-              toast(`Couldn't finish syncing, so you're still signed in: ${e.message}`, 5000);
+              toast(e.message, 4000);
             }
-            render();
-          },
-        },
-        'Sign out'
-      )
-    ),
-    h(
-      'button',
-      {
-        class: 'danger-btn',
-        onclick: () =>
-          passwordSheet({
-            title: 'Delete your account?',
-            fields: [{ label: 'Your password', autocomplete: 'current-password' }],
-            submit: 'Delete account and all its notes',
-            danger: true,
-            onSubmit: async ([password]) => {
-              await sync.deleteAccount(password);
-              settings.forget({ all: true });
-              toast('Your account and its notes were deleted.', 4000);
-              render();
-            },
-          }),
-      },
-      'Delete account'
-    )
+          } }, 'Send it again'))
   );
 }
+
+/** Rows for the account itself: password, data and signing out. */
+function accountActions(account) {
+  const changePassword = () =>
+    passwordSheet({
+      title: 'Change password',
+      fields: [
+        { label: 'Current password', autocomplete: 'current-password' },
+        { label: 'New password (at least 10 characters)', autocomplete: 'new-password' },
+      ],
+      submit: 'Change password',
+      onSubmit: async ([current, next]) => {
+        await sync.changePassword(current, next);
+        toast('Password changed. Other devices were signed out.', 4000);
+      },
+    });
+  const signOut = async () => {
+    const cloud = account.storage === 'cloud';
+    if (!confirm(cloud ? 'Sign out? Notes and preferences saved in your account will be removed from this device.' : 'Sign out? Your notes stay on this device.')) return;
+    try {
+      await sync.signOut({ keepLocal: !cloud });
+      settings.forget();
+      toast('Signed out');
+    } catch (e) {
+      toast(`Couldn't finish syncing, so you're still signed in: ${e.message}`, 5000);
+    }
+    render();
+  };
+  return group(
+    'Account',
+    null,
+    actionRow('Change password', changePassword),
+    h('a', { class: 'group-row action', href: sync.exportUrl, download: '' }, 'Download my data'),
+    actionRow('Sign out', signOut)
+  );
+}
+
+const deleteAccountSheet = () =>
+  passwordSheet({
+    title: 'Delete your account?',
+    fields: [{ label: 'Your password', autocomplete: 'current-password' }],
+    submit: 'Delete account and all its notes',
+    danger: true,
+    onSubmit: async ([password]) => {
+      await sync.deleteAccount(password);
+      settings.forget({ all: true });
+      toast('Your account and its notes were deleted.', 4000);
+      render();
+    },
+  });
 
 async function verifyView(token) {
   const msg = h('p', {}, 'Confirming your email…');
@@ -2184,6 +2198,7 @@ function resetView(token) {
 
 let accountBack = '#/'; // Account opens from several screens; go back to the right one
 
+const onEditPrefs = () => location.hash === EDIT_PREFS;
 const onAccountScreen = () => /^#\/(account|settings)/.test(location.hash);
 let renderToken = 0;
 async function render({ keepScroll = false, scrollTo } = {}) {
@@ -2201,7 +2216,7 @@ async function render({ keepScroll = false, scrollTo } = {}) {
     view = await notesView();
   } else if (route === 'account' || route === 'settings') {
     // '#/settings' is the screen's old address; links to it still work.
-    view = await accountView();
+    view = id === 'edit' ? editPreferencesView() : await accountView();
   } else if (route === 'verify' && id) {
     view = await verifyView(id);
   } else if (route === 'reset' && id) {
@@ -2238,7 +2253,7 @@ window.addEventListener('hashchange', (e) => {
   const from = new URL(e.oldURL).hash;
   const list = /^#\/(notes|project|search)/;
   if (list.test(from)) scrolls[from] = window.scrollY;
-  if (/^#\/account/.test(location.hash)) accountBack = list.test(from) || /^#\/note\//.test(from) ? from : '#/';
+  if (/^#\/account/.test(location.hash) && !/^#\/account/.test(from)) accountBack = list.test(from) || /^#\/note\//.test(from) ? from : '#/';
   if (/^#\/note\//.test(location.hash) && list.test(from)) editBack = from;
   if (/^(#\/?)?$/.test(from)) search.q = '';
   if (rec.on) stopListening();
@@ -2260,14 +2275,18 @@ sync.onAccountChange((account) => {
   }
   app.querySelector('.account-link')?.replaceWith(accountLink());
   if (onAccountScreen()) {
-    if (!settingsDraft && !document.activeElement?.matches('input, textarea')) render();
+    if (!(onEditPrefs() && draftChanged()) && !document.activeElement?.matches('input, textarea')) render();
   } else refreshSaveStatus();
 });
 // Pick up settings saved on another device.
 function refreshSettings() {
   settings
     .refresh()
-    .then((changed) => changed && onAccountScreen() && !settingsDraft && render({ keepScroll: true }))
+    .then((changed) => {
+      if (!changed || draftChanged()) return;
+      settingsDraft = null; // start again from the newer preferences
+      if (onAccountScreen()) render({ keepScroll: true });
+    })
     .catch(() => {}); // offline: this device's copy keeps working
 }
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshSettings());
@@ -2277,7 +2296,7 @@ addEventListener('offline', refreshSaveStatus);
 sync.onSynced(() => {
   const el = document.activeElement;
   if (el?.matches('input, textarea') && !el.classList.contains('draft')) return;
-  if (settingsDraft && onAccountScreen()) return;
+  if (onEditPrefs()) return;
   render();
 });
 sync.loadAccount().then(() => sync.startAutoSync());
