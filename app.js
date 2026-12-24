@@ -1072,7 +1072,7 @@ async function notesView() {
     header('Thoughts', '#/', accountLink()),
     [noteTrain(notes), notesTabs('notes')],
     guestCard(),
-    !hasKey() && h('a', { class: 'banner', href: '#/account' }, 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
+    !hasKey() && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Notes are filed by keywords for now. Log in to sort them with AI.' : 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
     pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
     all.length ? h('div', { class: 'notes' }, all.slice(0, notesShown).map((n) => noteCard(n, byId, imagesById))) : h('p', { class: 'muted center empty' }, 'Your thoughts will show up here, with the time you said them.'),
     all.length > notesShown &&
@@ -1540,6 +1540,35 @@ const infoRow = (name, ...value) => h('div', { class: 'group-row' }, h('span', {
 const actionRow = (label, onclick, danger) => h('button', { type: 'button', class: `group-row action ${danger ? 'danger' : ''}`, onclick }, label);
 const keyState = (key, text) => h('span', { class: `key-state ${key ? 'on' : ''}` }, text);
 
+/** AI settings need an account. A copy of the app without a server has no accounts, so there they stay open. */
+const aiNeedsLogin = () => !sync.getAccount() && sync.isServerAvailable() !== false;
+
+/** What guests see instead of the AI settings. A key added before accounts were required keeps working. */
+function guestAI() {
+  const logIn = () => {
+    const email = app.querySelector('.auth-form input[type="email"]');
+    email?.scrollIntoView({ block: 'center' });
+    email?.focus({ preventScroll: true });
+  };
+  const removeKeys = async () => {
+    if (!confirm('Remove the AI key from this device? Thoughts will be sorted by keywords.')) return;
+    await settings.save({ ...settings.current(), keys: {} }, { toAccount: false });
+    toast('Key removed');
+    render({ keepScroll: true });
+  };
+  const anyKey = Object.keys(PROVIDERS).some((p) => getKey(p));
+  return [
+    ...group(
+      'AI organization',
+      null,
+      infoRow('Sorting thoughts', hasKey() ? `With ${aiName()}` : 'By keywords'),
+      actionRow(hasKey() ? 'Log in to change AI settings' : 'Log in to sort with AI', logIn),
+      anyKey && actionRow('Remove AI key', removeKeys, true)
+    ),
+    !hasKey() && h('p', { class: 'group-note' }, 'With a free account, Claude, ChatGPT or Gemini can sort your thoughts into projects, using your own API key.'),
+  ];
+}
+
 /** What the preferences are now. Changing them happens on the Edit preferences page. */
 function preferencesSummary(keywordCount) {
   const p = getProvider();
@@ -1550,15 +1579,19 @@ function preferencesSummary(keywordCount) {
     'div',
     { class: 'prefs' },
     h('div', { class: 'prefs-head' }, h('h2', {}, 'Preferences'), h('a', { class: 'secondary btn-link', href: EDIT_PREFS, 'aria-label': 'Edit preferences' }, 'Edit')),
-    ...group(
-      'AI organization',
-      null,
-      infoRow('AI provider', PROVIDERS[p].short),
-      infoRow('Model', getModel(p) ? aiName().replace(`${PROVIDERS[p].short} · `, '') : 'Not chosen yet'),
-      infoRow('API key', keyState(key, key ? `Key saved${key.length > 12 ? ` · ${key.slice(-4)}` : ''}` : 'No key yet')),
-      keywordCount && hasKey() ? actionRow(`Re-sort ${keywordCount} with ${PROVIDERS[p].short}`, resortWithAI) : null
-    ),
-    !key && h('p', { class: 'group-note' }, 'Without a key, notes are sorted by keywords.'),
+    ...(aiNeedsLogin()
+      ? guestAI()
+      : [
+        ...group(
+          'AI organization',
+          null,
+          infoRow('AI provider', PROVIDERS[p].short),
+          infoRow('Model', getModel(p) ? aiName().replace(`${PROVIDERS[p].short} · `, '') : 'Not chosen yet'),
+          infoRow('API key', keyState(key, key ? `Key saved${key.length > 12 ? ` · ${key.slice(-4)}` : ''}` : 'No key yet')),
+          keywordCount && hasKey() ? actionRow(`Re-sort ${keywordCount} with ${PROVIDERS[p].short}`, resortWithAI) : null
+        ),
+        !key && h('p', { class: 'group-note' }, 'Without a key, notes are sorted by keywords.'),
+        ]),
     ...group('Language', null, infoRow('Spoken language', languageName(localStorage.getItem('ic.lang') || ''))),
     ...(account
       ? group(
@@ -1713,17 +1746,19 @@ function editPreferencesView() {
     const keyText = !key ? 'No key yet' : key === getKey(p) ? 'Key saved' : 'New key, not saved yet';
     form.replaceChildren(
       ...[
-        ...group(
-          'AI organization',
-          null,
-          field('ai-provider', 'AI provider', choices('ai-provider', p, Object.entries(PROVIDERS).map(([id, info]) => [id, info.short]), (v) => {
-            draft.provider = v;
-            typingModel = false;
-            draw();
-          })),
-          modelField(),
-          h('div', { class: 'field' }, h('span', { class: 'field-name' }, 'API key'), h('div', { class: 'key-box' }, keyState(key, keyText), h('button', { class: 'link', type: 'button', onclick: manageKey }, key ? 'Manage key' : 'Add key')))
-        ),
+        ...(aiNeedsLogin()
+          ? []
+          : group(
+              'AI organization',
+              null,
+              field('ai-provider', 'AI provider', choices('ai-provider', p, Object.entries(PROVIDERS).map(([id, info]) => [id, info.short]), (v) => {
+                draft.provider = v;
+                typingModel = false;
+                draw();
+              })),
+              modelField(),
+              h('div', { class: 'field' }, h('span', { class: 'field-name' }, 'API key'), h('div', { class: 'key-box' }, keyState(key, keyText), h('button', { class: 'link', type: 'button', onclick: manageKey }, key ? 'Manage key' : 'Add key')))
+            )),
         ...group('Language', null, field('speech-language', 'Spoken language', languageSelect(draft), h('p', { class: 'muted small' }, SR ? 'Used for voice transcription.' : 'Live transcription is not available here, so use the 🎤 on the iPhone keyboard.'))),
         ...(account
           ? group(
@@ -1744,7 +1779,7 @@ function editPreferencesView() {
       ].filter(Boolean)
     );
     // Bring the model list up to date once per provider; a failure keeps the old list.
-    if (!PROVIDERS[p].models && key && !checked.has(p)) {
+    if (!aiNeedsLogin() && !PROVIDERS[p].models && key && !checked.has(p)) {
       checked.add(p);
       loadModels(p, key)
         .then(() => draft.provider === p && !typingModel && !form.contains(document.activeElement) && draw())
