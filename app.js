@@ -442,6 +442,19 @@ function setBusy(on) {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const rec = { on: false, recognizer: null, finalText: '', interim: '', base: '' };
 
+/** Why listening stopped, in plain words. The code at the end tells us more when someone sends a screenshot. */
+function listenProblem(code) {
+  const why =
+    {
+      'not-allowed': 'The microphone or speech recognition is blocked. Allow it in the iPhone Settings, under Apps › Safari › Microphone.',
+      'service-not-allowed': 'The iPhone refused speech recognition. Check that Siri or Dictation is turned on in the iPhone Settings.',
+      'language-not-supported': `Voice typing isn't available for ${languageName(localStorage.getItem('ic.lang') || '')}. Choose another spoken language in Account.`,
+      network: "Speech recognition couldn't connect. Check your internet connection.",
+      'audio-capture': "The microphone couldn't start. Another app or a call may be using it.",
+    }[code] || 'Listening stopped. Close the app completely, open it again and retry.';
+  return `${why} You can also use the 🎤 on the keyboard. (${code})`;
+}
+
 function startListening(textarea, onChange) {
   if (!SR) {
     textarea.focus();
@@ -452,13 +465,26 @@ function startListening(textarea, onChange) {
   rec.base = textarea.value ? textarea.value.trimEnd() + ' ' : '';
   rec.finalText = '';
   rec.interim = '';
+  const session = (rec.session = {}); // a new recording replaces this one
+  const active = () => rec.on && rec.session === session;
+  let failures = 0; // in a row, without hearing anything
+  let heard = false;
+  const giveUp = (code) => {
+    rec.on = false;
+    toast(listenProblem(code), 9000);
+    onChange(textarea.value, true);
+  };
   const begin = () => {
     const r = new SR();
     r.lang = localStorage.getItem('ic.lang') || navigator.language || 'en-US';
     r.continuous = true;
     r.interimResults = true;
     let sessionFinal = '';
+    let error = '';
     r.onresult = (e) => {
+      if (rec.recognizer !== r) return;
+      heard = true;
+      failures = 0;
       let interim = '';
       sessionFinal = '';
       for (let i = 0; i < e.results.length; i++) {
@@ -470,34 +496,60 @@ function startListening(textarea, onChange) {
       onChange(rec.base + rec.finalText + rec.interim);
     };
     r.onerror = (e) => {
-      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-        rec.on = false;
-        toast('Microphone or speech recognition is blocked. Use the keyboard 🎤 instead, or allow it in Settings › Safari.', 5000);
-        onChange(textarea.value, true);
-      }
+      if (e.error === 'no-speech') return; // just a pause
+      error = e.error || 'unknown';
+      if (active() && rec.recognizer === r && ['not-allowed', 'service-not-allowed', 'language-not-supported'].includes(error)) giveUp(error);
     };
     // iOS stops listening after a pause; keep going until the user taps stop.
     r.onend = () => {
+      // Late news from an earlier recording must not start a second recognizer: they would cut each other off.
+      if (rec.recognizer !== r) return;
+      rec.ended = true;
       rec.finalText += rec.interim ? rec.interim + ' ' : '';
       rec.interim = '';
       if (!rec.on) rec.settled?.();
-      if (rec.on) {
-        try {
-          begin();
-        } catch {
-          rec.on = false;
-          onChange(textarea.value, true);
-        }
-      }
+      if (!active()) return;
+      if (error && ++failures >= 3) return giveUp(error);
+      if (error) setTimeout(restart, 400);
+      else restart();
     };
     rec.recognizer = r;
+    rec.ended = false;
     r.start();
   };
+  const restart = () => {
+    if (!active()) return;
+    try {
+      begin();
+    } catch (e) {
+      giveUp(e.name || 'unknown');
+    }
+  };
+  // Some iPhones say they are listening but never send any words.
+  setTimeout(() => {
+    if (active() && !heard) toast("No words yet. If you're talking, close the app completely and open it again, or use the 🎤 on the keyboard.", 7000);
+  }, 10000);
+  if (rec.recognizer && !rec.ended) {
+    // The last recording is still finishing. Its words are already in the note.
+    const old = rec.recognizer;
+    let going = false;
+    const go = () => {
+      if (going) return;
+      going = true;
+      rec.ended = true;
+      restart();
+    };
+    old.onresult = null;
+    old.onerror = null;
+    old.onend = go;
+    setTimeout(go, 1000);
+    return true;
+  }
   try {
     begin();
   } catch (e) {
     rec.on = false;
-    toast(`Couldn't start listening: ${e.message}`);
+    toast(listenProblem(e.name || 'unknown'), 9000);
     return false;
   }
   return true;
