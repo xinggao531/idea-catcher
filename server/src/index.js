@@ -7,6 +7,7 @@ import { join, extname, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb, tx } from './db.js';
 import * as auth from './auth.js';
+import { openSecrets } from './secrets.js';
 import { sendEmail, linkEmail } from './email.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -17,6 +18,7 @@ const APP_URL = (process.env.APP_URL || `http://localhost:${PORT}`).replace(/\/$
 const PROD = process.env.NODE_ENV === 'production';
 
 const db = openDb(DB_PATH);
+const secrets = openSecrets(join(dirname(DB_PATH), 'settings.key'));
 const STORES = new Set(['projects', 'notes', 'images']);
 const COOKIE = 'ic_session';
 
@@ -109,6 +111,33 @@ const publicUser = (u) => ({
   photo: u.photo || null,
   emailConfigured: !!process.env.RESEND_API_KEY,
 });
+
+const AI_PROVIDERS = ['anthropic', 'openai', 'gemini'];
+
+/** Keeps only known settings, and refuses values that can't be real ones. */
+function cleanSettings(s) {
+  const bad = () => new HttpError(400, "Those settings can't be saved. Check the API key and model, then try again.");
+  if (!s || typeof s !== 'object') throw bad();
+  const value = (v, pattern) => {
+    if (v === undefined || v === null || v === '') return '';
+    if (typeof v !== 'string' || !pattern.test(v)) throw bad();
+    return v;
+  };
+  const perProvider = (o, pattern) => Object.fromEntries(AI_PROVIDERS.map((p) => [p, value(o?.[p], pattern)]).filter(([, v]) => v));
+  return {
+    provider: value(s.provider, new RegExp(`^(${AI_PROVIDERS.join('|')})$`)),
+    keys: perProvider(s.keys, /^[\x21-\x7e]{1,500}$/),
+    models: perProvider(s.models, /^[\x21-\x7e]{1,200}$/),
+    lang: value(s.lang, /^[A-Za-z0-9-]{2,35}$/),
+  };
+}
+
+function savedSettings(userId) {
+  const row = db.prepare('SELECT sealed FROM user_settings WHERE user_id = ?').get(userId);
+  const text = row && secrets.open(row.sealed, userId);
+  if (row && !text) console.error('Saved settings could not be decrypted; was SETTINGS_KEY or settings.key changed?');
+  return text ? JSON.parse(text) : null;
+}
 
 async function sendVerification(user) {
   const token = auth.createEmailToken(db, user.id, 'verify', 48 * 3600e3);
@@ -273,15 +302,32 @@ const routes = {
     return { user: publicUser({ ...user, photo }) };
   },
 
+  // The app calls the AI companies from the browser, so it needs the keys back.
+  'GET /api/account/settings': ({ user }) => {
+    requireUser(user);
+    return { settings: savedSettings(user.id) };
+  },
+
+  'POST /api/account/settings': async ({ user, req }) => {
+    requireUser(user);
+    const settings = cleanSettings((await readJson(req)).settings);
+    db.prepare(
+      'INSERT INTO user_settings (user_id, sealed, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET sealed = excluded.sealed, updated_at = excluded.updated_at'
+    ).run(user.id, secrets.seal(JSON.stringify(settings), user.id), Date.now());
+    return { ok: true };
+  },
+
   'GET /api/account/export': ({ user, res }) => {
     requireUser(user);
     const records = db.prepare('SELECT store, id, updated_at, data FROM records WHERE user_id = ? AND deleted = 0').all(user.id);
     const images = db.prepare('SELECT id, mime, bytes FROM image_blobs WHERE user_id = ?').all(user.id);
+    const { keys, ...settings } = savedSettings(user.id) || {}; // keys stay out: this file gets shared and stored anywhere
     const out = {
       app: 'idea-catcher',
       version: 1,
       exportedAt: new Date().toISOString(),
       account: { email: user.email, createdAt: new Date(user.created_at).toISOString(), photo: user.photo || null },
+      settings: { ...settings, apiKeysSavedFor: Object.keys(keys || {}) },
       projects: [],
       notes: [],
       images: [],

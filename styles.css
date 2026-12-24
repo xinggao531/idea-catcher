@@ -399,6 +399,14 @@ input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1p
 /* ---------- settings ---------- */
 .card-section { background: var(--surface); border-radius: var(--radius); padding: 16px; margin-bottom: 14px; box-shadow: var(--shadow); display: grid; gap: 10px; }
 .card-section h2 { font-size: 17px; }
+.settings-head { display: flex; align-items: center; justify-content: space-between; }
+.settings-list { margin: 0; display: grid; }
+.settings-list > div { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.settings-list > div:last-child { border-bottom: 0; }
+.settings-list dt { color: var(--muted); flex: 0 0 42%; }
+.settings-list dd { margin: 0; text-align: right; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.settings-form, .settings-unsaved { display: grid; gap: 10px; }
+.settings-actions > button { flex: 1; }
 .card-section ol { margin: 0; padding-left: 20px; }
 .card-section p { margin: 0; }
 .toggle { display: flex; align-items: center; gap: 8px; font-weight: 500; }

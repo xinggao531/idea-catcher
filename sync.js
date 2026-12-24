@@ -127,6 +127,9 @@ export async function setPhoto(photo) {
   setAccount(user);
 }
 
+export const getSettings = async () => (await api('GET', '/account/settings')).settings;
+export const putSettings = (settings) => api('POST', '/account/settings', { settings });
+
 export async function deleteAccount(password) {
   await api('POST', '/account/delete', { password });
   await db.clearAll();

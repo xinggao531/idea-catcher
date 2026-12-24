@@ -6,7 +6,7 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 
 ## What it does
 
-- **Talk or type.** The big mic uses live speech recognition. When you tap stop, the note saves automatically (you can turn that off in Account). The 🎤 on the iPhone keyboard also works in the text box.
+- **Talk or type.** The big mic uses live speech recognition. When you tap stop you can add more, then tap Save note. The 🎤 on the iPhone keyboard also works in the text box.
 - **Sorts itself.** Connect the AI of your choice in Account: **Claude**, **ChatGPT** or **Gemini**, with your own API key, and pick the model. Each note goes to that model, which:
   - splits a ramble into separate ideas when they're unrelated,
   - removes the "um"s and fixes mis-heard words without adding anything,
@@ -32,7 +32,7 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 - Notes already on a device are added to the account when you sign in. Signing out uploads anything unsaved, then removes the notes from that device.
 - **Download my data** and **Delete account** are on the Account screen. Deleting removes the account, notes and screenshots from the server immediately.
 
-AI keys always stay on the device and are never sent to the Train of Thought server. See [privacy.html](privacy.html) and [terms.html](terms.html); review them before inviting other people, since they're a plain-language starting point, not legal advice.
+For guests, AI keys stay on the device. For signed-in users, settings (including AI keys) are saved in the account, encrypted in the database; the server only stores the keys and never calls an AI with them. See [privacy.html](privacy.html) and [terms.html](terms.html); review them before inviting other people, since they're a plain-language starting point, not legal advice.
 
 ## Choosing the AI
 
@@ -88,6 +88,7 @@ Every push to `main` runs the tests and deploys (`.github/workflows/deploy.yml`)
 2. In this GitHub repo: Settings › Secrets and variables › Actions › **New repository secret**, name `FLY_API_TOKEN`, paste the token.
 3. Merge to `main`. The first deploy creates the app `idea-journal` if it doesn't exist yet, and a 1 GB disk for the database. If that name is taken, change `app` and `APP_URL` in `fly.toml`.
 4. Optional, for account emails: create a free [Resend](https://resend.com) account and API key, then in Fly add a secret `RESEND_API_KEY`. Until you verify a domain with Resend, it can only send to your own email address. With a domain, also set `EMAIL_FROM`, for example `Train of Thought <hello@yourdomain.com>`.
+5. Optional, for stronger protection of saved AI keys: add a Fly secret `SETTINGS_KEY` with a long random value and keep a copy. Without it, the encryption key is a file (`settings.key`) on the same disk as the database. If you change or lose it later, people have to save their settings again.
 
 The app is then at https://idea-journal.fly.dev. The GitHub Pages copy keeps working as guest-only.
 

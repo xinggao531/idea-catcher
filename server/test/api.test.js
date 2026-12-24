@@ -2,7 +2,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -192,6 +192,58 @@ test('profile photo', async () => {
   }
   assert.equal((await api('POST', '/api/account/photo', { photo: null })).body.user.photo, null);
   assert.equal((await client()('POST', '/api/account/photo', { photo })).status, 401);
+});
+
+test('settings are saved per account, encrypted', async () => {
+  const api = client();
+  assert.equal((await api('GET', '/api/account/settings')).status, 401);
+  assert.equal((await api('POST', '/api/account/settings', { settings: {} })).status, 401);
+  const who = { email: 'settings@example.com', password: 'remember my settings' };
+  await api('POST', '/api/signup', who);
+  assert.equal((await api('GET', '/api/account/settings')).body.settings, null);
+  const settings = { provider: 'openai', keys: { openai: 'sk-very-secret-1234' }, models: { openai: 'gpt-x' }, lang: 'zh-CN' };
+  assert.equal((await api('POST', '/api/account/settings', { settings: { ...settings, extra: 'dropped' } })).status, 200);
+  const other = client();
+  await other('POST', '/api/login', who);
+  const got = await other('GET', '/api/account/settings');
+  assert.deepEqual(got.body.settings, settings);
+  assert.equal(got.headers.get('cache-control'), 'no-store');
+  for (const bad of [null, 'x', { provider: 'nope' }, { keys: { openai: 'has space' } }, { keys: { openai: 'x'.repeat(501) } }, { lang: '<b>' }, { models: { gemini: 5 } }]) {
+    assert.equal((await api('POST', '/api/account/settings', { settings: bad })).status, 400);
+  }
+  assert.deepEqual((await api('GET', '/api/account/settings')).body.settings, settings);
+
+  const stranger = client();
+  await stranger('POST', '/api/signup', { email: 'stranger@example.com', password: 'not my settings' });
+  assert.equal((await stranger('GET', '/api/account/settings')).body.settings, null);
+
+  const file = await api('GET', '/api/account/export');
+  assert.deepEqual(file.body.settings, { provider: 'openai', models: { openai: 'gpt-x' }, lang: 'zh-CN', apiKeysSavedFor: ['openai'] });
+  for (const f of readdirSync(dir)) assert.ok(!readFileSync(join(dir, f)).includes('sk-very-secret'), `${f} shows the key`);
+  assert.ok(!log.includes('sk-very-secret') && !JSON.stringify(file.body).includes('sk-very-secret'));
+  assert.equal(statSync(join(dir, 'settings.key')).mode & 0o777, 0o600);
+
+  // Removing everything works, and deleting the account removes the row.
+  await api('POST', '/api/account/settings', { settings: {} });
+  assert.deepEqual((await api('GET', '/api/account/settings')).body.settings, { provider: '', keys: {}, models: {}, lang: '' });
+  await api('POST', '/api/account/delete', { password: who.password });
+  await api('POST', '/api/signup', who);
+  assert.equal((await api('GET', '/api/account/settings')).body.settings, null);
+});
+
+test('settings encryption survives adding SETTINGS_KEY later', async () => {
+  const { openSecrets } = await import('../src/secrets.js');
+  const f = join(dir, 'other.key');
+  const old = openSecrets(f).seal('hello', 'me');
+  assert.equal(openSecrets(f).open(old, 'me'), 'hello');
+  assert.equal(openSecrets(f).open(old, 'you'), null);
+  process.env.SETTINGS_KEY = 'a long secret';
+  const both = openSecrets(f);
+  assert.equal(both.open(old, 'me'), 'hello');
+  const fresh = both.seal('again', 'me');
+  assert.equal(both.open(fresh, 'me'), 'again');
+  delete process.env.SETTINGS_KEY;
+  assert.equal(openSecrets(f).open(fresh, 'me'), null);
 });
 
 test('files other than pictures are only served as downloads', async () => {
