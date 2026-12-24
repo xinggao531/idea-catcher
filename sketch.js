@@ -8,6 +8,8 @@
 //
 // Items are never changed in place, so undo only has to keep old lists.
 
+import { ask } from './dialog.js';
+
 const COLORS = [
   ['#24212a', 'Black'],
   ['#d93a2f', 'Red'],
@@ -532,8 +534,8 @@ export function openSketch({ drawing, draftKey }) {
       resolve(result);
     };
     const leave = () => close(null); // e.g. a back swipe; the draft is kept
-    const cancel = () => {
-      if (JSON.stringify(items) !== original && !confirm(drawing ? 'Discard your changes?' : 'Discard this drawing?')) return;
+    const cancel = async () => {
+      if (JSON.stringify(items) !== original && !(await ask(drawing ? 'Discard your changes?' : 'Discard this drawing?', 'Discard'))) return;
       clearSketchDraft(draftKey);
       close(null);
     };
