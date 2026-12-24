@@ -7,6 +7,7 @@ import { PROVIDERS } from './ai.js';
 import * as sync from './sync.js';
 
 const SAVED = 'ic.settings.saved'; // { email, settings }: the account's copy as last seen here
+const DEVICE = 'ic.settings.device'; // email of the account that keeps its settings on this device
 const IDS = Object.keys(PROVIDERS);
 
 const put = (k, v) => (v ? localStorage.setItem(k, v) : localStorage.removeItem(k));
@@ -41,6 +42,12 @@ function lastSaved() {
   }
 }
 
+/** True when the signed-in user chose to keep settings on this device only. */
+export function onDeviceOnly() {
+  const email = sync.getAccount()?.email;
+  return !!email && localStorage.getItem(DEVICE) === email;
+}
+
 /** True when the account has exactly what this device uses (or there is nothing to save). */
 export function inAccount() {
   const saved = lastSaved();
@@ -51,14 +58,19 @@ export function inAccount() {
 let version = 0; // a download that started before a save must not undo it
 
 /** Save to the account first, then use here. Throws, changing nothing, if the account can't be reached. */
-export async function save(s) {
+export async function save(s, { deviceOnly = false } = {}) {
   const email = sync.getAccount()?.email;
-  if (email) {
+  if (email && deviceOnly) {
+    version++;
+    localStorage.setItem(DEVICE, email);
+    localStorage.removeItem(SAVED);
+  } else if (email) {
     version++;
     await sync.putSettings(s);
     version++;
     if (sync.getAccount()?.email !== email) return;
     localStorage.setItem(SAVED, JSON.stringify({ email, settings: s }));
+    localStorage.removeItem(DEVICE);
   }
   use(s);
 }
@@ -66,7 +78,7 @@ export async function save(s) {
 /** Bring this device up to date with the account. Returns true if anything here changed. */
 export async function refresh() {
   const email = sync.getAccount()?.email;
-  if (!email) return false;
+  if (!email || onDeviceOnly()) return false;
   const started = ++version;
   const remote = await sync.getSettings();
   if (started !== version || sync.getAccount()?.email !== email) return false;
@@ -96,4 +108,5 @@ export function forget({ all = false } = {}) {
     for (const p of IDS) localStorage.removeItem(`ic.models.${p}`);
   }
   localStorage.removeItem(SAVED);
+  if (all) localStorage.removeItem(DEVICE);
 }
