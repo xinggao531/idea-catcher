@@ -127,6 +127,7 @@ export const PROVIDERS = {
   },
 };
 
+// Written by settings.js.
 const LS = {
   provider: 'ic.provider',
   key: (p) => `ic.key.${p}`,
@@ -141,11 +142,8 @@ try {
 } catch {}
 
 export const getProvider = () => (PROVIDERS[localStorage.getItem(LS.provider)] ? localStorage.getItem(LS.provider) : 'anthropic');
-export const setProvider = (p) => localStorage.setItem(LS.provider, p);
 export const getKey = (p = getProvider()) => localStorage.getItem(LS.key(p)) || '';
-export const setKey = (p, v) => (v ? localStorage.setItem(LS.key(p), v) : localStorage.removeItem(LS.key(p)));
 export const getModel = (p = getProvider()) => localStorage.getItem(LS.model(p)) || PROVIDERS[p].defaultModel;
-export const setModel = (p, v) => (v ? localStorage.setItem(LS.model(p), v) : localStorage.removeItem(LS.model(p)));
 
 /** Ready to sort with AI: a key and a model for the chosen provider. */
 export const hasKey = () => !!getKey() && !!getModel();

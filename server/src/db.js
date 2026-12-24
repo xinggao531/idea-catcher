@@ -62,6 +62,13 @@ export function openDb(path) {
       PRIMARY KEY (user_id, id)
     );
 
+    -- AI provider, keys, models and voice language, encrypted (see secrets.js).
+    CREATE TABLE IF NOT EXISTS user_settings (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      sealed BLOB NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);
     INSERT OR IGNORE INTO counters VALUES ('seq', 0);
   `);

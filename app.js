@@ -1,10 +1,11 @@
 import * as db from './db.js';
 import * as sync from './sync.js';
 import { openSketch, clearSketchDraft } from './sketch.js';
+import * as settings from './settings.js';
 import { TRAINS, avatar, photoOf } from './avatar.js';
 import { logo, train } from './train.js';
 import { CATEGORIES, KINDS, categoryById, organizeOffline } from './ai.js';
-import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, setKey, setModel, setProvider, suggestModel } from './ai.js';
+import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, suggestModel } from './ai.js';
 
 const PENDING = '__pending'; // saved, being sorted
 const DRAFT = '__draft'; // attached to the note being written
@@ -1492,137 +1493,215 @@ const LANGUAGES = [
   ['sv-SE', 'Svenska', 'Swedish'], ['th-TH', 'ไทย', 'Thai'], ['tr-TR', 'Türkçe', 'Turkish'], ['uk-UA', 'Українська', 'Ukrainian'], ['vi-VN', 'Tiếng Việt', 'Vietnamese'],
 ];
 
-function languageSelect() {
-  const label = ([, own, english]) => (english ? `${english} · ${own}` : own);
-  const find = (code) => LANGUAGES.find(([c]) => c.toLowerCase() === code.toLowerCase());
-  const saved = localStorage.getItem('ic.lang') || '';
-  const known = find(saved);
+const languageLabel = ([, own, english]) => (english ? `${english} · ${own}` : own);
+const findLanguage = (code) => LANGUAGES.find(([c]) => c.toLowerCase() === code.toLowerCase());
+function languageName(code) {
   const device = navigator.language || 'en-US';
-  const option = (value, text) => h('option', { value, selected: value === (known?.[0] ?? saved) }, text);
+  const named = (c) => (findLanguage(c) ? languageLabel(findLanguage(c)) : c);
+  return code ? named(code) : `Same as this device (${named(device)})`;
+}
+
+function languageSelect(draft) {
+  const known = findLanguage(draft.lang);
+  const option = (value, text) => h('option', { value, selected: value === (known?.[0] ?? draft.lang) }, text);
   return h(
     'select',
-    {
-      id: 'speech-language',
-      onchange: (e) => {
-        const code = e.target.value;
-        if (code) localStorage.setItem('ic.lang', code);
-        else localStorage.removeItem('ic.lang');
-        toast(code ? `Listening for ${label(find(code) || [code, code])}` : 'Using your device’s language');
-      },
-    },
-    option('', `Same as this device (${find(device) ? label(find(device)) : device})`),
-    LANGUAGES.map((l) => option(l[0], label(l))),
-    saved && !known && option(saved, saved) // typed by hand in an earlier version
+    { id: 'speech-language', onchange: (e) => (draft.lang = e.target.value) },
+    option('', languageName('')),
+    LANGUAGES.map((l) => option(l[0], languageLabel(l))),
+    draft.lang && !known && option(draft.lang, draft.lang) // typed by hand in an earlier version
   );
 }
 
-function aiSection(keywordCount) {
+// Unsaved changes while the settings are being edited; null when just looking.
+// Kept while the user visits another screen, but never written to storage.
+let settingsDraft = null;
+
+function editSettings() {
+  const s = settings.current();
+  settingsDraft = { ...s, provider: getProvider(), storage: sync.getAccount()?.storage };
+  render({ keepScroll: true });
+}
+
+function settingsSection(keywordCount) {
+  return h('section', { class: 'card-section settings-card' }, settingsDraft ? settingsForm(settingsDraft) : settingsSummary(keywordCount));
+}
+
+function settingsSummary(keywordCount) {
   const p = getProvider();
-  const info = PROVIDERS[p];
+  const key = getKey(p);
+  const others = Object.keys(PROVIDERS).filter((o) => o !== p && getKey(o));
+  const account = sync.getAccount();
+  const row = (name, value) => h('div', {}, h('dt', {}, name), h('dd', {}, value));
+  const saved = !account || settings.inAccount();
 
-  const providerPicker = h(
-    'div',
-    { class: 'tabs', role: 'radiogroup', 'aria-label': 'AI provider' },
-    Object.entries(PROVIDERS).map(([id, prov]) =>
+  const saveNow = async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      await settings.save(settings.current());
+      toast('Saved in your account');
+    } catch (err) {
+      toast(`Couldn't save: ${err.message}`, 4000);
+    }
+    render({ keepScroll: true });
+  };
+
+  return [
+    h('div', { class: 'settings-head' }, h('h2', {}, 'Settings'), h('button', { class: 'secondary', type: 'button', onclick: editSettings }, 'Edit')),
+    h(
+      'dl',
+      { class: 'settings-list' },
+      account && row('Notes stored in', account.storage === 'cloud' ? 'Train of Thought cloud' : 'This device only'),
+      row('AI that sorts your notes', PROVIDERS[p].short),
+      row('Model', getModel(p) ? aiName().replace(`${PROVIDERS[p].short} · `, '') : 'Not chosen yet'),
+      row('API key', key ? `Saved${key.length > 12 ? ` · ends in ${key.slice(-4)}` : ''}` : 'None yet, so notes are sorted by keywords'),
+      others.length > 0 && row('Other keys saved', others.map((o) => PROVIDERS[o].short).join(', ')),
+      row('Language you speak', languageName(localStorage.getItem('ic.lang') || ''))
+    ),
+    saved
+      ? h('p', { class: 'muted small', role: 'status' }, account ? '✓ Saved in your account' : 'Saved on this device only. Log in to keep your settings in your account.')
+      : h(
+          'div',
+          { class: 'settings-unsaved' },
+          h('p', { class: 'small', role: 'status' }, 'Some of these are only on this device. Save them to your account to use them everywhere and not lose them.'),
+          h('button', { class: 'primary', type: 'button', onclick: saveNow }, 'Save to my account')
+        ),
+    keywordCount && hasKey() ? h('div', { class: 'row' }, h('button', { class: 'secondary', onclick: resortWithAI }, `Re-sort ${keywordCount} with ${PROVIDERS[p].short}`)) : null,
+  ];
+}
+
+function settingsForm(draft) {
+  const account = sync.getAccount();
+  const form = h('form', { class: 'settings-form', onsubmit: (e) => {
+    e.preventDefault();
+    save();
+  } });
+  const error = h('p', { class: 'form-error', role: 'alert' });
+  const saveButton = h('button', { class: 'primary', type: 'submit' }, 'Save');
+  const close = () => {
+    settingsDraft = null;
+    render({ keepScroll: true });
+  };
+
+  /** Loads the models a key can use, which also checks the key works. */
+  async function loadModels(p) {
+    const list = await listModels(p, draft.keys[p]);
+    localStorage.setItem(`ic.models.${p}`, JSON.stringify(list));
+    if (!draft.models[p]) draft.models[p] = suggestModel(p, list); // never replaces a choice
+  }
+
+  async function save() {
+    const { storage, ...next } = draft;
+    const p = draft.provider;
+    const stopSync = account && storage === 'device' && account.storage !== 'device';
+    if (stopSync && !confirm('Stop syncing? New notes stay on this device. Notes already in the cloud stay there until you delete your account.')) return;
+    saveButton.disabled = true;
+    saveButton.textContent = 'Saving…';
+    error.textContent = '';
+    let warning = '';
+    if (!PROVIDERS[p].models && draft.keys[p] && (draft.keys[p] !== getKey(p) || !draft.models[p])) {
+      await loadModels(p).catch((e) => (warning = `Saved, but the model list failed to load: ${e.message}. You can type a model ID instead.`));
+      next.models = draft.models;
+    }
+    const filled = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v));
+    try {
+      await settings.save({ ...next, keys: filled(next.keys), models: filled(next.models) });
+      if (account && storage !== account.storage) await sync.setStorage(storage);
+    } catch (e) {
+      error.textContent = `Not saved: ${navigator.onLine ? e.message : 'you seem to be offline'}. Your changes are still here, so you can try again.`;
+      saveButton.disabled = false;
+      saveButton.textContent = 'Save';
+      return;
+    }
+    toast(warning || (hasKey() ? `Saved. Sorting with ${aiName()}` : 'Saved'), warning ? 6000 : undefined);
+    if (settingsDraft === draft) settingsDraft = null;
+    if (onAccountScreen()) render({ keepScroll: true });
+  }
+
+  const draw = () => {
+    const p = draft.provider;
+    const info = PROVIDERS[p];
+    const models = cachedModels(p);
+    const chosen = draft.models[p] || info.defaultModel;
+    const storageOption = (value, title, detail) =>
       h(
-        'button',
-        {
-          class: `tab ${id === p ? 'active' : ''}`,
-          role: 'radio',
-          'aria-checked': id === p ? 'true' : 'false',
-          onclick: () => {
-            setProvider(id);
-            render();
-          },
-        },
-        prov.short
-      )
-    )
-  );
+        'label',
+        { class: 'choice' },
+        h('input', { type: 'radio', name: 'storage', value, checked: draft.storage === value, onchange: () => (draft.storage = value) }),
+        h('span', {}, h('strong', {}, title), h('br'), h('span', { class: 'muted small' }, detail))
+      );
+    const modelSelect = h(
+      'select',
+      { 'aria-label': 'Model', onchange: (e) => {
+        if (!e.target.value) return;
+        draft.models[p] = e.target.value;
+        customModel.value = '';
+      } },
+      !models.length && !chosen && h('option', { value: '' }, 'Models load when you save a key'),
+      models.length > 0 && !chosen && h('option', { value: '' }, 'Choose a model'),
+      models.map((m) => h('option', { value: m.id, selected: m.id === chosen }, m.label)),
+      chosen && !models.some((m) => m.id === chosen) ? h('option', { value: chosen, selected: true }, chosen) : null
+    );
+    const customModel = h('input', {
+      type: 'text',
+      placeholder: 'Or type a model ID',
+      autocapitalize: 'off',
+      autocorrect: 'off',
+      spellcheck: false,
+      'aria-label': 'Model ID',
+      oninput: (e) => (draft.models[p] = e.target.value.trim() || modelSelect.value),
+    });
 
-  const keyInput = h('input', { type: 'password', autocomplete: 'off', placeholder: info.keyHint, value: getKey(p), 'aria-label': `${info.short} API key` });
-
-  const models = cachedModels(p);
-  const current = getModel(p);
-  const modelSelect = h(
-    'select',
-    { 'aria-label': 'Model', onchange: (e) => {
-      if (!e.target.value) return;
-      setModel(p, e.target.value);
-      customModel.value = '';
-      showSorting();
-      toast(savedText());
-    } },
-    !models.length && h('option', { value: '' }, getKey(p) ? 'Tap “Save key and model” to load models' : 'Add a key to load models'),
-    models.map((m) => h('option', { value: m.id, selected: m.id === current }, m.label)),
-    current && !models.some((m) => m.id === current) ? h('option', { value: current, selected: true }, current) : null
-  );
-  const customModel = h('input', {
-    type: 'text',
-    placeholder: 'Or type a model ID',
-    autocapitalize: 'off',
-    autocorrect: 'off',
-    spellcheck: false,
-    'aria-label': 'Model ID',
-  });
-
-  const sorting = h('p', { class: 'small', role: 'status' });
-  const showSorting = () => {
-    sorting.textContent = hasKey() ? `Now sorting with ${aiName()}.` : getModel(p) ? `${aiName()} is saved. Add a key to start sorting with it.` : '';
+    form.replaceChildren(
+      ...[
+        h('h2', {}, 'Edit settings'),
+        account && h('h3', { class: 'subhead' }, 'Where your notes are stored'),
+        account && storageOption('cloud', 'Train of Thought cloud', 'Synced across your devices. Stored on the Train of Thought server.'),
+        account && storageOption('device', 'This device only', 'Notes stay in this browser and are not uploaded.'),
+        account && h('p', { class: 'muted small' }, 'Google Drive, Supabase and Notion are coming next.'),
+        h('h3', { class: 'subhead' }, 'AI that sorts your notes'),
+        h(
+          'div',
+          { class: 'tabs', role: 'radiogroup', 'aria-label': 'AI provider' },
+          Object.entries(PROVIDERS).map(([id, prov]) =>
+            h('button', { type: 'button', class: `tab ${id === p ? 'active' : ''}`, role: 'radio', 'aria-checked': id === p ? 'true' : 'false', onclick: () => {
+              draft.provider = id;
+              draw();
+            } }, prov.short)
+          )
+        ),
+        h('label', { class: 'small muted', for: 'api-key' }, `${info.label} API key`),
+        h('input', { id: 'api-key', type: 'password', autocomplete: 'off', placeholder: info.keyHint, value: draft.keys[p] || '', 'aria-label': `${info.short} API key`, oninput: (e) => (draft.keys[p] = e.target.value.trim()) }),
+        h('label', { class: 'small muted' }, 'Model'),
+        modelSelect,
+        !info.models && customModel,
+        !info.models && h('div', { class: 'row' }, h('button', { type: 'button', class: 'secondary', onclick: async (e) => {
+          if (!draft.keys[p]) return toast('Add a key first');
+          e.currentTarget.disabled = true;
+          try {
+            await loadModels(p);
+            toast('Models loaded');
+          } catch (err) {
+            toast(`The model list failed to load: ${err.message}`, 5000);
+          }
+          if (draft.provider === p) draw();
+        } }, '↻ Load models')),
+        h(
+          'p',
+          { class: 'muted small' },
+          `Used to sort notes into projects, clean up dictation and read pictures and drawings. ${account ? 'Your key is saved encrypted in your account, so all your devices can use it.' : 'Your key is saved on this device only.'} Notes go straight from this device to ${info.label.match(/\((.*)\)/)[1]}. Get a key at ${info.keyUrl}. Each note is one small request billed to your key.`
+        ),
+        h('h3', { class: 'subhead' }, 'Voice'),
+        h('label', { class: 'small muted', for: 'speech-language' }, 'Language you speak'),
+        languageSelect(draft),
+        h('p', { class: 'muted small' }, SR ? 'If the big mic button ever stops working, the 🎤 on the iPhone keyboard always works in the text box.' : 'Live speech recognition is not available here, so use the 🎤 on the iPhone keyboard to dictate into the text box.'),
+        error,
+        h('div', { class: 'row settings-actions' }, h('button', { class: 'secondary', type: 'button', onclick: close }, 'Cancel'), saveButton),
+      ].filter(Boolean)
+    );
   };
-  const savedText = () => (hasKey() ? `Saved. Sorting with ${aiName()}` : `Saved ${aiName()}. Add a key to use it`);
-  showSorting();
-
-  const save = async () => {
-    const key = keyInput.value.trim();
-    const hadKey = !!getKey(p);
-    setKey(p, key);
-    const model = customModel.value.trim() || modelSelect.value;
-    if (model) setModel(p, model);
-    if (!key) {
-      toast(hadKey ? 'Key removed' : model ? savedText() : 'Add a key first');
-      return render();
-    }
-    if (!info.models) {
-      // Load the models this key can use, which also checks the key works.
-      try {
-        const list = await listModels(p, key);
-        localStorage.setItem(`ic.models.${p}`, JSON.stringify(list));
-        if (!getModel(p)) setModel(p, suggestModel(p, list)); // never replaces a choice
-        toast(savedText());
-      } catch (e) {
-        toast(`Key saved, but the model list failed to load: ${e.message}. You can type a model ID instead.`, 6000);
-      }
-    } else {
-      toast(savedText());
-    }
-    render();
-  };
-
-  return h(
-    'section',
-    { class: 'card-section' },
-    h('h2', {}, 'AI that sorts your notes'),
-    providerPicker,
-    h('label', { class: 'small muted' }, `${info.label} API key`),
-    keyInput,
-    h('label', { class: 'small muted' }, 'Model'),
-    modelSelect,
-    !info.models && customModel,
-    h(
-      'p',
-      { class: 'muted small' },
-      `Used to sort notes into projects, clean up dictation and read pictures and drawings. The key is stored only on this phone and sent only to ${info.label.match(/\((.*)\)/)[1]}. Get one at ${info.keyUrl}. Each note is one small request billed to your key.`
-    ),
-    h(
-      'div',
-      { class: 'row' },
-      h('button', { class: 'primary', onclick: save }, 'Save key and model'),
-      !info.models && getKey(p) ? h('button', { class: 'secondary', onclick: save }, '↻ Refresh models') : null,
-      keywordCount && hasKey() ? h('button', { class: 'secondary', onclick: resortWithAI }, `Re-sort ${keywordCount} with ${PROVIDERS[p].short}`) : null
-    ),
-    sorting
-  );
+  draw();
+  return form;
 }
 
 async function accountView() {
@@ -1635,16 +1714,7 @@ async function accountView() {
     { class: 'view settings' },
     header('Account', accountBack),
     accountSection(),
-    h('h2', { class: 'section-title' }, 'Settings'),
-    aiSection(keywordCount),
-    h(
-      'section',
-      { class: 'card-section' },
-      h('h2', {}, 'Voice'),
-      h('label', { class: 'small muted', for: 'speech-language' }, 'Language you speak'),
-      languageSelect(),
-      h('p', { class: 'muted small' }, SR ? 'If the big mic button ever stops working, the 🎤 on the iPhone keyboard always works in the text box.' : 'Live speech recognition is not available here, so use the 🎤 on the iPhone keyboard to dictate into the text box.')
-    ),
+    settingsSection(keywordCount),
     h(
       'section',
       { class: 'card-section' },
@@ -1928,29 +1998,6 @@ function accountSection() {
     );
   }
 
-  const storageOption = (value, title, detail) =>
-    h(
-      'label',
-      { class: 'choice' },
-      h('input', {
-        type: 'radio',
-        name: 'storage',
-        value,
-        checked: account.storage === value,
-        onchange: async () => {
-          if (value === 'device' && !confirm('Stop syncing? New notes stay on this device. Notes already in the cloud stay there until you delete your account.')) return render();
-          try {
-            await sync.setStorage(value);
-            toast(value === 'cloud' ? 'Syncing with Train of Thought cloud' : 'Saving to this device only');
-          } catch (e) {
-            toast(e.message, 4000);
-          }
-          render();
-        },
-      }),
-      h('span', {}, h('strong', {}, title), h('br'), h('span', { class: 'muted small' }, detail))
-    );
-
   return h(
     'section',
     { class: 'card-section' },
@@ -2002,10 +2049,6 @@ function accountSection() {
           ),
           !account.emailConfigured && h('span', { class: 'muted' }, ' (Email sending is not set up on the server yet.)')
         ),
-    h('h3', { class: 'subhead' }, 'Where your notes are stored'),
-    storageOption('cloud', 'Train of Thought cloud', 'Synced across your devices. Stored on the Train of Thought server.'),
-    storageOption('device', 'This device only', 'Nothing is uploaded. Notes stay in this browser.'),
-    h('p', { class: 'muted small' }, 'Google Drive, Supabase and Notion are coming next.'),
     account.storage === 'cloud' &&
       h(
         'div',
@@ -2054,9 +2097,10 @@ function accountSection() {
           class: 'secondary',
           onclick: async () => {
             const cloud = account.storage === 'cloud';
-            if (!confirm(cloud ? 'Sign out? Your notes are saved in your account and will be removed from this device.' : 'Sign out? Your notes stay on this device.')) return;
+            if (!confirm(cloud ? 'Sign out? Your notes and settings are saved in your account and will be removed from this device.' : 'Sign out? Your notes stay on this device. Your settings are saved in your account.')) return;
             try {
               await sync.signOut({ keepLocal: !cloud });
+              settings.forget();
               toast('Signed out');
             } catch (e) {
               toast(`Couldn't finish syncing, so you're still signed in: ${e.message}`, 5000);
@@ -2079,6 +2123,7 @@ function accountSection() {
             danger: true,
             onSubmit: async ([password]) => {
               await sync.deleteAccount(password);
+              settings.forget({ all: true });
               toast('Your account and its notes were deleted.', 4000);
               render();
             },
@@ -2139,6 +2184,7 @@ function resetView(token) {
 
 let accountBack = '#/'; // Account opens from several screens; go back to the right one
 
+const onAccountScreen = () => /^#\/(account|settings)/.test(location.hash);
 let renderToken = 0;
 async function render({ keepScroll = false, scrollTo } = {}) {
   const token = ++renderToken;
@@ -2205,18 +2251,33 @@ resumePending();
 
 // Accounts: find out whether we're signed in, then keep notes in sync. When
 // another device's changes arrive, redraw, unless the user is typing in a form.
-sync.onAccountChange(() => {
+let settingsFor; // the account the settings on screen belong to
+sync.onAccountChange((account) => {
+  if (settingsFor !== account?.email) {
+    settingsFor = account?.email;
+    settingsDraft = null;
+    refreshSettings();
+  }
   app.querySelector('.account-link')?.replaceWith(accountLink());
-  if (/^#\/(account|settings)/.test(location.hash)) {
-    if (!document.activeElement?.matches('input, textarea')) render();
+  if (onAccountScreen()) {
+    if (!settingsDraft && !document.activeElement?.matches('input, textarea')) render();
   } else refreshSaveStatus();
 });
+// Pick up settings saved on another device.
+function refreshSettings() {
+  settings
+    .refresh()
+    .then((changed) => changed && onAccountScreen() && !settingsDraft && render({ keepScroll: true }))
+    .catch(() => {}); // offline: this device's copy keeps working
+}
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshSettings());
 sync.onSyncState(refreshSaveStatus);
 addEventListener('online', refreshSaveStatus);
 addEventListener('offline', refreshSaveStatus);
 sync.onSynced(() => {
   const el = document.activeElement;
   if (el?.matches('input, textarea') && !el.classList.contains('draft')) return;
+  if (settingsDraft && onAccountScreen()) return;
   render();
 });
 sync.loadAccount().then(() => sync.startAutoSync());
