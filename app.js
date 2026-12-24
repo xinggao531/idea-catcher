@@ -2,6 +2,7 @@ import * as db from './db.js';
 import * as sync from './sync.js';
 import { openSketch, clearSketchDraft } from './sketch.js';
 import * as settings from './settings.js';
+import { ask } from './dialog.js';
 import { TRAINS, avatar, photoOf } from './avatar.js';
 import { train } from './train.js';
 import { CATEGORIES, KINDS, categoryById, organizeOffline } from './ai.js';
@@ -243,7 +244,7 @@ const attachmentsOf = async (note) => (await Promise.all(attachmentIds(note).map
 
 async function askDeleteNote(note) {
   const attached = await attachmentsOf(note);
-  if (!confirm(attached.length ? `Delete this note and its ${attached.length === 1 ? 'attachment' : `${attached.length} attachments`}?` : 'Delete this note?')) return false;
+  if (!(await ask(attached.length ? `Delete this note and its ${attached.length === 1 ? 'attachment' : `${attached.length} attachments`}?` : 'Delete this note?', 'Delete'))) return false;
   await db.remove('notes', note.id);
   for (const i of attached) await deleteImageOnly(i.id);
   await discardEdit(note.id);
@@ -798,7 +799,7 @@ async function showDrafts(box = app.querySelector('.draft-tiles')) {
             type: 'button',
             'aria-label': `Remove ${image.file ? 'file' : image.drawing ? 'drawing' : 'picture'}`,
             onclick: async () => {
-              if (image.drawing && !confirm('Remove this drawing?')) return;
+              if (image.drawing && !(await ask('Remove this drawing?', 'Remove'))) return;
               if (noteId && !added.includes(image)) {
                 // Part of the saved note: only gone once the edit is saved.
                 const edit = readEdits()[noteId] || app.querySelector('.capture').readEdit();
@@ -1033,7 +1034,7 @@ async function captureView(note) {
   const leave = async (e) => {
     e.preventDefault();
     if (rec.on) return;
-    if (isChanged() && !confirm('Discard your changes to this note?')) return;
+    if (isChanged() && !(await ask('Discard your changes to this note?', 'Discard'))) return;
     await discardEdit(id);
     location.hash = editBack;
   };
@@ -1348,7 +1349,7 @@ async function projectView(id, tab = 'notes') {
             class: 'icon danger',
             'aria-label': 'Delete project',
             onclick: async () => {
-              if (!confirm(`Delete “${project.name}” with its ${notes.length} notes and ${images.length} attachments?`)) return;
+              if (!(await ask(`Delete “${project.name}”?`, 'Delete', { detail: `Its ${notes.length} note${notes.length === 1 ? '' : 's'} and ${images.length} attachment${images.length === 1 ? '' : 's'} are deleted too.` }))) return;
               await deleteProject(id);
               toast('Project deleted');
               location.hash = '#/projects';
@@ -1522,7 +1523,7 @@ function openImage(image) {
           {
             class: 'danger-btn',
             onclick: async () => {
-              if (!confirm(image.file ? 'Delete this file?' : 'Delete this picture?')) return;
+              if (!(await ask(image.file ? 'Delete this file?' : 'Delete this picture?', 'Delete'))) return;
               await deleteImage(image.id);
               close();
               toast('Deleted');
@@ -1652,7 +1653,7 @@ function guestAI() {
     email?.focus({ preventScroll: true });
   };
   const removeKeys = async () => {
-    if (!confirm('Remove the AI key from this device? Thoughts will be sorted by keywords.')) return;
+    if (!(await ask('Remove the AI key from this device?', 'Remove', { detail: 'Thoughts will be sorted by keywords.' }))) return;
     await settings.save({ ...settings.current(), keys: {} });
     toast('Key removed');
     render({ keepScroll: true });
@@ -1742,7 +1743,7 @@ function editPreferencesView() {
 
   async function save() {
     const { storage, ...next } = draft;
-    if (account && storage === 'device' && account.storage !== 'device' && !confirm('Stop syncing? New thoughts stay on this device. Thoughts already in the cloud stay there until you delete your account.')) return;
+    if (account && storage === 'device' && account.storage !== 'device' && !(await ask('Stop syncing?', 'Stop syncing', { detail: 'New thoughts stay on this device. Thoughts already in the cloud stay there until you delete your account.', danger: false }))) return;
     saveButton.disabled = true;
     saveButton.textContent = 'Saving…';
     error.textContent = '';
@@ -1913,9 +1914,9 @@ function editPreferencesView() {
   draw();
 
   const top = header('Edit preferences', '#/account');
-  top.querySelector('a').onclick = (e) => {
+  top.querySelector('a').onclick = async (e) => {
     e.preventDefault();
-    if (!draftChanged() || confirm('Leave without saving your changes?')) leave();
+    if (!draftChanged() || (await ask('Leave without saving your changes?', 'Leave'))) leave();
   };
   return h('main', { class: 'view settings' }, top, form);
 }
@@ -1968,8 +1969,8 @@ async function accountView() {
       null,
       actionRow('Delete all notes', async () => {
         const cloud = sync.getAccount()?.storage === 'cloud';
-        if (!confirm(cloud ? 'Delete ALL projects, notes and images, here and on all your devices?' : 'Delete ALL projects, notes and images on this device?')) return;
-        if (!confirm('Really? This cannot be undone.')) return;
+        if (!(await ask('Delete everything?', 'Delete', { detail: cloud ? 'All projects, notes and images, here and on all your devices.' : 'All projects, notes and images on this device.' }))) return;
+        if (!(await ask('Really delete everything?', 'Delete everything', { detail: 'This cannot be undone.' }))) return;
         if (cloud) {
           // Tombstones, so the deletes sync to the cloud and other devices.
           for (const store of ['projects', 'notes', 'images']) for (const r of await db.getAll(store)) await db.remove(store, r.id);
@@ -2253,7 +2254,7 @@ function accountActions(account) {
     });
   const signOut = async () => {
     const cloud = account.storage === 'cloud';
-    if (!confirm(cloud ? 'Sign out? Notes and preferences saved in your account will be removed from this device.' : 'Sign out? Your notes stay on this device. Your preferences are saved in your account.')) return;
+    if (!(await ask('Sign out?', 'Sign out', { detail: cloud ? 'Notes and preferences saved in your account will be removed from this device.' : 'Your notes stay on this device. Your preferences are saved in your account.', danger: false }))) return;
     try {
       await sync.signOut({ keepLocal: !cloud });
       settings.forget();

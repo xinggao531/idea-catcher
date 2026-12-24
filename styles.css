@@ -578,3 +578,13 @@ body.busy .busy-bar::after {
 .theme-sample i { display: block; height: 8px; border-radius: 4px; background: var(--tab); width: 60%; }
 .theme-sample i:nth-child(2) { height: 18px; width: 100%; background: var(--surface-2); }
 .theme-sample i:nth-child(3) { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); justify-self: center; }
+
+/* the app's own yes/no question (dialog.js) */
+.ask { width: min(340px, calc(100vw - 40px)); padding: 22px 20px 18px; border: 1px solid var(--line); border-radius: 24px; background: var(--surface); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / 0.35); }
+.ask::backdrop { background: rgb(0 0 0 / 0.5); }
+.ask h2 { font-size: 19px; line-height: 1.3; overflow-wrap: anywhere; }
+.ask p { margin: 8px 0 0; font-size: 15px; }
+.ask-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
+.ask-buttons button { min-height: 48px; padding: 0 8px; }
+.ask .secondary { background: var(--surface-2); }
+.danger-fill { border-radius: 12px; font-weight: 600; background: var(--button); color: var(--button-ink); }

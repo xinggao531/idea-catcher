@@ -27,6 +27,7 @@ A voice notebook for iPhone. The user taps a mic and talks (often while walking 
 | `avatar.js` | The Account picture (rounded square), top right: the profile photo, or one of nine train pictures supplied by the user (`icons/train-1.png` to `train-9.png`): fixed per account when signed in, random at each app open on the signed-out Account screen. Signed out, the top right says "Log in" instead (`accountLink()` in `app.js`) |
 | `train.js` | The pixel train on the list screen: one wagon for each of the three latest notes, colored by kind |
 | `theme.js` | Applies the color theme before the page is drawn |
+| `dialog.js` | `ask()`, the app's own yes/no question. Don't use the browser's `confirm()`: Chrome adds "Suppress dialogs" to it |
 | `ai.js` | Categories, the offline keyword sorter, and the Claude / ChatGPT / Gemini calls (PR #1) |
 | `db.js` | IndexedDB (`projects`, `notes`, `images`), change tracking and tombstones for sync (PR #2), export/import |
 | `settings.js` | The account settings: saving, refreshing and this device's copy |
