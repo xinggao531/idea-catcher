@@ -715,7 +715,7 @@ function noteMenu(note, projectsById) {
           close();
           location.hash = `#/note/${note.id}`;
         }),
-        others.length &&
+        others.length > 0 &&
           h(
             'label',
             { class: 'group-row' },
@@ -752,7 +752,7 @@ function noteCard(note, projectsById, imagesById, { showProject = true, dated = 
     ),
     h('button', { class: 'icon note-more', type: 'button', 'aria-label': `More for ${name}`, 'aria-haspopup': 'dialog', onclick: () => noteMenu(note, projectsById) }, icon('more')),
     attachments.length ? h('div', { class: 'tiles' }, attachments.map((i) => tile(i))) : null,
-    (project || note.tags?.length) &&
+    (project || note.tags?.length > 0) &&
       h(
         'div',
         { class: 'note-foot' },
