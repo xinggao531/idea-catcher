@@ -19,7 +19,7 @@ const PROD = process.env.NODE_ENV === 'production';
 
 const db = openDb(DB_PATH);
 const secrets = openSecrets(join(dirname(DB_PATH), 'settings.key'));
-const STORES = new Set(['projects', 'notes', 'images']);
+const STORES = new Set(['projects', 'notes', 'images', 'modules', 'suggestions']);
 const COOKIE = 'ic_session';
 
 // ---------- helpers ----------
@@ -334,8 +334,10 @@ const routes = {
   'GET /api/sync/pull': ({ user, url }) => {
     requireUser(user);
     const since = Number(url.searchParams.get('since') || 0);
+    // An app from before project boards can't store their records.
+    const known = Number(url.searchParams.get('format')) >= 2 ? '' : "AND store IN ('projects', 'notes', 'images')";
     const rows = db
-      .prepare('SELECT store, id, updated_at, deleted, data, seq FROM records WHERE user_id = ? AND seq > ? ORDER BY seq LIMIT 501')
+      .prepare(`SELECT store, id, updated_at, deleted, data, seq FROM records WHERE user_id = ? AND seq > ? ${known} ORDER BY seq LIMIT 501`)
       .all(user.id, since);
     const more = rows.length > 500;
     const page = rows.slice(0, 500);
