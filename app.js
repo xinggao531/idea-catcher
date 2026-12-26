@@ -1056,7 +1056,7 @@ async function captureView(note) {
         id && h('button', { class: 'icon danger', type: 'button', 'aria-label': 'Delete note', onclick: remove }, icon('trash'))
       )
     ),
-    h('div', { class: `cam-bar ${id ? '' : 'has-projects'}` }, thumb, !id && h('a', { class: 'projects-link', href: '#/projects' }, icon('folder'), h('span', { class: 'cam-label' }, 'Projects')), mic, plusMenu(id ? stagedFor(id) : DRAFT, id ? `edit:${id}` : 'capture'))
+    h('div', { class: 'cam-bar' }, thumb, mic, plusMenu(id ? stagedFor(id) : DRAFT, id ? `edit:${id}` : 'capture'))
   );
   Object.assign(screen, { readEdit, isChanged });
   return screen;

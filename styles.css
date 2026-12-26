@@ -244,14 +244,10 @@ h1, h2, h3 { margin: 0; }
   width: 100%; max-width: 480px; margin: 0 auto;
   padding: 8px 8px calc(env(safe-area-inset-bottom) + 20px);
 }
-/* Record stays in the middle, with two on its left */
-.cam-bar.has-projects { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 80px minmax(0, 2fr); }
-.has-projects .notes-link, .has-projects .projects-link { min-width: 0; width: 100%; padding-left: 0; padding-right: 0; }
-@media (max-width: 359px) { .has-projects .cam-label { font-size: 12px; } }
 .cam-label { font-size: 15px; line-height: 1.3; font-weight: 500; }
-.notes-link, .projects-link, .plus { display: grid; justify-items: center; gap: 8px; min-width: 76px; padding: 20px 4px 4px; border-radius: 16px; }
-.notes-link .i, .projects-link .i, .plus .i { width: 32px; height: 32px; }
-.notes-link .i, .projects-link .i { stroke-width: 1.6; }
+.notes-link, .plus { display: grid; justify-items: center; gap: 8px; min-width: 76px; padding: 20px 4px 4px; border-radius: 16px; }
+.notes-link .i, .plus .i { width: 32px; height: 32px; }
+.notes-link .i { stroke-width: 1.6; }
 .notes-link.sorting .i { animation: sorting 1s ease-in-out infinite alternate; }
 .notes-link.pop .i { animation: pop 0.35s ease-out; }
 @keyframes sorting { to { color: var(--link); } }
@@ -266,7 +262,7 @@ h1, h2, h3 { margin: 0; }
 @keyframes recording { from { box-shadow: 0 0 0 0 var(--accent); } to { box-shadow: 0 0 0 16px transparent; } }
 .typing .cam-bar { padding-top: 4px; padding-bottom: 8px; align-items: center; }
 .typing .cam-label { display: none; }
-.typing .notes-link, .typing .projects-link, .typing .plus { padding: 8px; }
+.typing .notes-link, .typing .plus { padding: 8px; }
 .typing .cam-strip { min-height: 48px; padding-bottom: 4px; }
 .typing .shutter-disc { width: 56px; height: 56px; }
 .typing .shutter-disc .i { width: 28px; height: 28px; }
@@ -551,7 +547,7 @@ body.busy .busy-bar::after {
   padding: 8px 16px calc(env(safe-area-inset-bottom) + 8px); background: var(--side); box-shadow: 0 -1px 0 var(--line);
 }
 .nav-bar a { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 92px; height: 54px; border-radius: 16px; font-size: 13px; font-weight: 600; }
-.nav-bar .i-folder, .projects-link .i-folder { fill: none; }
+.nav-bar .i-folder { fill: none; }
 .nav-bar a[aria-current="page"] { background: var(--selected); }
 .nav-bar .nav-mic { min-width: 58px; width: 58px; height: 58px; border-radius: 18px; background: var(--accent); color: var(--accent-ink); }
 .nav-mic .i { width: 30px; height: 30px; }
