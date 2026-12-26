@@ -1181,12 +1181,6 @@ function searchable(header, above, ...list) {
 const noteTrain = (notes) => train([...notes].sort((a, b) => b.createdAt - a.createdAt).slice(0, 3).map((n) => n.kind));
 
 let notesShown = 50;
-// On laptops, next to the heading of the list.
-const newThought = () =>
-  h('a', { class: 'primary go list-new', href: '#/', onclick: () => {
-    if (desk.page === 'new') app.querySelector('.page .draft')?.focus();
-    else desk.focus = true;
-  } }, icon('plus'), 'New thought');
 
 /** Every note, or only those of one kind. */
 async function notesView() {
@@ -1195,7 +1189,7 @@ async function notesView() {
   const pendingCount = notes.filter((n) => n.projectId === PENDING).length;
   const all = notes.filter((n) => n.projectId !== PENDING).sort((a, b) => b.createdAt - a.createdAt);
   return searchable(
-    header('Thoughts', '#/', wide.matches ? newThought() : accountLink()),
+    header('Thoughts', '#/', !wide.matches && accountLink()),
     [noteTrain(notes)],
     guestCard(),
     settings.loaded() && !hasKey() && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Log in to have AI tidy your thoughts and connect them to projects.' : 'Connect Claude, ChatGPT or Gemini in Account to have AI tidy your thoughts and connect them to projects.'),
@@ -2301,10 +2295,15 @@ async function drawSide() {
     for (const n of notes) if (projectsOf[n.id]?.some((p) => p.id === id)) counts[n.kind || 'idea'] = (counts[n.kind || 'idea'] || 0) + 1;
     return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || 'idea';
   };
+  const writeNew = () => {
+    if (desk.page === 'new') app.querySelector('.page .draft')?.focus();
+    else desk.focus = true;
+  };
   const link = (href, image, label) => h('a', { class: 'side-link', href }, icon(image), h('span', {}, label));
   const scroll = pane.querySelector('.side-projects')?.scrollTop || 0;
   pane.replaceChildren(
     h('div', { class: 'side-brand' }, wordmark()),
+    h('a', { class: 'side-new', href: '#/', onclick: writeNew }, icon('plus'), 'New thought'),
     h('div', { class: 'side-links' }, link('#/notes', 'list', 'All thoughts'), link('#/projects', 'folder', 'Projects')),
     h(
       'div',
