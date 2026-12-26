@@ -157,12 +157,23 @@ export function projectScreens(tools) {
     }
   };
 
+  /** Opens the start screen filled in from a thought, which will be on the new board. */
+  async function startFrom({ id, title, text }) {
+    const s = readStart();
+    const begun = s.touched !== false && (s.text.trim() || s.name.trim() || s.chosen.length);
+    if (begun && s.from !== id && !(await ask('Replace the project you were starting?', 'Replace', { detail: 'You described another project but haven’t created it yet.' }))) return;
+    if (!begun || s.from !== id) localStorage.setItem(START, JSON.stringify({ type: 'open', text, name: title, chosen: [id], skipped: [], from: id, touched: false }));
+    location.hash = '#/projects/new';
+  }
+
   async function start() {
     const data = await boards.loadBoardData();
     const notesById = byId(data.notes);
     const imagesById = byId(data.images);
     const s = readStart();
-    const keep = () => localStorage.setItem(START, JSON.stringify(s));
+    const from = notesById[s.from] ? s.from : ''; // the thought this project starts from
+    const back = from ? `#/note/${from}` : '#/projects';
+    const keep = () => localStorage.setItem(START, JSON.stringify({ ...s, touched: true }));
     let found = []; // [{ noteId, reason }]
     let aiName = '';
     let asked = ''; // the description the AI was last asked about
@@ -175,7 +186,7 @@ export function projectScreens(tools) {
     const results = h('div', { class: 'found' });
     const say = (text) => (status.textContent = text);
     const drawFound = () => {
-      const chosen = s.chosen.filter((id) => notesById[id] && !found.some((f) => f.noteId === id)).map((id) => ({ noteId: id, reason: 'Chosen earlier' }));
+      const chosen = [...new Set([from, ...s.chosen])].filter((id) => notesById[id] && !found.some((f) => f.noteId === id)).map((id) => ({ noteId: id, reason: id === from ? 'You’re starting from this thought' : 'Chosen earlier' }));
       results.replaceChildren(
         ...[...chosen, ...found]
           .filter((f) => notesById[f.noteId] && !s.skipped.includes(f.noteId))
@@ -213,10 +224,10 @@ export function projectScreens(tools) {
       if (!s.text.trim()) return say('Describe your idea first.');
       const mine = ++run;
       const brief = s.text.trim();
-      const skip = new Set(s.skipped);
+      const skip = new Set([...s.skipped, from]);
       found = lookHere(brief, data, skip);
       drawFound();
-      if (!useAI || !hasKey() || !navigator.onLine) return say(found.length ? '' : 'No matching thoughts yet. You can create the project anyway.');
+      if (!useAI || !hasKey() || !navigator.onLine) return say(found.length ? '' : `No ${from ? 'other ' : ''}matching thoughts yet. You can create the project anyway.`);
       asked = brief;
       say('Looking through your thoughts…');
       const result = await look({ brief, type: typeOf({ type: s.type }).label }, data, skip);
@@ -227,7 +238,7 @@ export function projectScreens(tools) {
         name.placeholder = aiName;
       }
       drawFound();
-      say(result.problem ? `The AI couldn't be reached, so these share words with your idea. (${result.problem})` : found.length ? '' : 'Nothing in your thoughts fits yet. You can create the project anyway.');
+      say(result.problem ? `The AI couldn't be reached, so these share words with your idea. (${result.problem})` : found.length ? '' : `Nothing ${from ? 'else ' : ''}in your thoughts fits yet. You can create the project anyway.`);
     };
 
     const name = h('input', { type: 'text', 'aria-label': 'Project name', value: s.name, placeholder: nameFrom(s.text) || 'Named from your idea', maxlength: '80', oninput: () => {
@@ -283,9 +294,10 @@ export function projectScreens(tools) {
       }
     } }, 'Create project');
     if (enough()) search(false);
+    else drawFound();
     return page(
       'start-page',
-      '#/projects',
+      back,
       h('div', { class: 'page-head' }, h('h1', {}, 'Start a project')),
       h('h2', { class: 'step' }, 'What are you making?'),
       types,
@@ -295,7 +307,7 @@ export function projectScreens(tools) {
       h('h2', { class: 'step' }, 'Related thoughts'),
       status,
       results,
-      h('div', { class: 'start-bar' }, create, h('a', { class: 'quiet', href: '#/projects', onclick: () => localStorage.removeItem(START) }, 'Cancel'))
+      h('div', { class: 'start-bar' }, create, h('a', { class: 'quiet', href: back, onclick: () => localStorage.removeItem(START) }, 'Cancel'))
     );
   }
 
@@ -914,5 +926,5 @@ export function projectScreens(tools) {
   // Sections and suggestions are drawn differently at each size.
   for (const q of [phone, docked]) q.addEventListener('change', () => now?.root.isConnected && flushAll().then(() => refresh()));
 
-  return { gallery, start, board };
+  return { gallery, start, startFrom, board };
 }
