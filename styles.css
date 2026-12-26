@@ -660,7 +660,7 @@ body.busy .busy-bar::after {
 .part-tabs { flex: none; display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 4px; margin: 2px 0 12px; padding: 4px; border-radius: 16px; background: var(--surface); }
 .part-tabs button { position: relative; min-height: 44px; border-radius: 12px; font-weight: 600; color: var(--muted); }
 .part-tabs [aria-pressed="true"] { background: var(--olive); color: var(--text); }
-.open-refs, .close-refs { display: none; }
+.open-refs, .close-refs, .layouts { display: none; }
 .part-tabs .has-new::after, .open-refs.has-new::after { content: ""; position: absolute; top: 6px; right: 8px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .workspace, .work-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .split { display: none; }
@@ -824,6 +824,20 @@ body.busy .busy-bar::after {
   .split::before { content: ""; width: 44px; height: 4px; border-radius: 2px; background: var(--line); }
   .split:hover::before { background: var(--muted); }
   .part-board { min-height: 0; }
+  .layouts { display: flex; flex: none; border-radius: 14px; background: var(--surface); }
+  .layouts button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px; color: var(--muted); }
+  .layouts .i { width: 22px; height: 22px; fill: none; }
+  .layouts [aria-pressed="true"] { background: var(--olive); color: var(--text); }
+  [data-layout="beside"] .work-main { flex-direction: row; }
+  [data-layout="beside"] .part-text { min-width: 0; }
+  [data-layout="beside"] .part-board { min-width: 0; }
+  [data-layout="beside"] .split { width: 18px; height: auto; cursor: col-resize; }
+  [data-layout="beside"] .split::before { width: 4px; height: 44px; }
+  [data-layout="beside"] .rich-tools { flex-wrap: wrap; }
+  [data-layout="text"] :is(.split, .part-board), [data-layout="board"] :is(.split, .part-text) { display: none; }
+  [data-layout="text"] .part-text { flex: 1; }
+  /* lines short enough to read comfortably */
+  [data-layout="text"] .rich-text { padding-left: max(16px, calc(50% - 380px)); padding-right: max(16px, calc(50% - 380px)); }
   .board-page .part-refs { display: block; overflow-y: auto; padding: 4px 6px 12px 2px; scrollbar-width: thin; }
   .refs-head { gap: 4px; }
   .refs-head h2 { flex: 1; }
