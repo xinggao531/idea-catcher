@@ -324,12 +324,14 @@ export function matchByWords(brief, notes, imagesById = {}) {
   const docs = notes.map((n) => ({ n, text: noteText(n, imagesById) })).map((d) => ({ ...d, words: keywords(d.text) }));
   const count = {};
   for (const d of docs) for (const w of d.words) if (wanted.has(w)) count[w] = (count[w] || 0) + 1;
+  // With only a few notes, how rare a word is says nothing yet.
+  const size = Math.max(docs.length, 20);
   const found = [];
   for (const { n, text, words } of docs) {
     // A word that is in most notes says little about any of them.
     const hits = [...words].filter((w) => wanted.has(w) && (docs.length < 6 || count[w] <= docs.length * 0.5));
     if (!hits.length) continue;
-    const score = hits.reduce((s, w) => s + Math.log(1 + docs.length / count[w]) * (w.length >= 4 || IS_HAN.test(w) ? 1 : 0.6), 0);
+    const score = hits.reduce((s, w) => s + Math.log(1 + size / count[w]) * (w.length >= 4 || IS_HAN.test(w) ? 1 : 0.6), 0);
     const shown = hits.sort((a, b) => count[a] - count[b]).slice(0, 2).map((w) => (text.match(/[\p{L}\p{N}]+/gu) || []).find((t) => t.toLowerCase().startsWith(w) && t.length <= 24) || w);
     found.push({ noteId: n.id, score, reason: `Also mentions ${[...new Set(shown.map((w) => `“${w}”`))].join(' and ')}` });
   }
