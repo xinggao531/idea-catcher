@@ -650,11 +650,15 @@ export function projectScreens(tools) {
     };
     draw();
     overlay(
-      () =>
+      (close) =>
         h(
           'div',
           { class: 'add-sheet' },
-          h('h3', {}, 'Add thoughts'),
+          h('h3', {}, 'Find more thoughts'),
+          h('button', { class: 'primary new-for suggest-more', type: 'button', onclick: () => {
+            close();
+            findMore(now.project.id);
+          } }, icon('sparkle'), 'Suggest more for me'),
           h('a', { class: 'soft new-for', href: `#/for/${now.project.id}` }, icon('mic'), 'New thought for this project'),
           h('label', { class: 'search-box' }, icon('search'), h('input', { type: 'search', 'aria-label': 'Search your thoughts', placeholder: 'Search your thoughts', oninput: (e) => {
             q = e.target.value;
@@ -662,7 +666,7 @@ export function projectScreens(tools) {
           } })),
           list
         ),
-      { label: 'Add thoughts', className: 'tall' }
+      { label: 'Find more thoughts', className: 'tall' }
     );
   }
 
@@ -781,8 +785,8 @@ export function projectScreens(tools) {
     const onBoard = new Set(now.parts.board.items.map((i) => i.noteId || i.imageId));
     const refs = now.parts.refs.items.map((item) => ({ item, note: now.notes[item.noteId] })).filter((r) => r.note);
     return [
-      h('div', { class: 'refs-head' }, h('h2', {}, 'Inspiration'), h('button', { class: 'soft', type: 'button', 'aria-label': 'Add thoughts', onclick: addThoughts }, icon('plus'), 'Add'), h('button', { class: 'icon close-refs', type: 'button', 'aria-label': 'Close Inspiration', title: 'Close Inspiration', onclick: () => showRefs(false) }, icon('close'))),
-      !refs.length && h('p', { class: 'muted' }, 'Add thoughts that belong to this project. Then put them on the board or in the text.'),
+      h('div', { class: 'refs-head' }, h('h2', {}, 'Inspiration'), h('button', { class: 'icon close-refs', type: 'button', 'aria-label': 'Close Inspiration', title: 'Close Inspiration', onclick: () => showRefs(false) }, icon('close'))),
+      !refs.length && h('p', { class: 'muted' }, 'Use Find more to add thoughts that belong to this project. Then put them on the board or in the text.'),
       ...refs.map(({ item, note }) => {
         const name = nameOfNote(note);
         const images = attached(note).map((id) => now.images[id]).filter(Boolean);
@@ -880,7 +884,7 @@ export function projectScreens(tools) {
       }),
       !list.length && !state.busy && h('p', { class: 'muted related-empty' }, state.found === 0 ? 'Nothing more found for now. New thoughts that fit will show up here.' : 'No suggestions right now. New thoughts that fit will show up here.'),
       state.problem && h('p', { class: 'form-error', role: 'status' }, `The AI couldn't be reached, so only shared words were compared. (${state.problem})`),
-      h('button', { class: 'find-more', type: 'button', 'aria-disabled': String(!!state.busy), onclick: () => findMore(project.id) }, icon('search'), state.busy ? 'Looking through your thoughts…' : 'Find more')
+      h('button', { class: 'find-more', type: 'button', 'aria-disabled': String(!!state.busy), onclick: () => !state.busy && addThoughts() }, icon('search'), state.busy ? 'Looking through your thoughts…' : 'Find more')
     );
   }
 

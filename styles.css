@@ -756,7 +756,7 @@ body.busy .busy-bar::after {
 .ref-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .part-refs .soft { gap: 6px; padding: 0 12px; font-size: 14.5px; }
 .part-refs .related { margin-top: 24px; }
-.new-for { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; margin-bottom: 12px; }
+.new-for { display: flex; width: 100%; align-items: center; justify-content: center; gap: 8px; min-height: 48px; margin-bottom: 12px; }
 .drag-ghost { position: fixed; z-index: 40; margin: 0 !important; pointer-events: none; opacity: 0.9; transform: rotate(-2deg); box-shadow: 0 14px 30px rgb(67 32 28 / 0.3); }
 .dragging-out, .dragging-out * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 
