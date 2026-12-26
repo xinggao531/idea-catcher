@@ -1191,10 +1191,11 @@ async function notesView() {
   return searchable(
     header('Thoughts', '#/', !wide.matches && accountLink()),
     [noteTrain(notes)],
-    guestCard(),
-    settings.loaded() && !hasKey() && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Log in to have AI tidy your thoughts and connect them to projects.' : 'Connect Claude, ChatGPT or Gemini in Account to have AI tidy your thoughts and connect them to projects.'),
+    // Laptops have Log in in the sidebar.
+    !wide.matches && guestCard(),
+    settings.loaded() && !hasKey() && !(wide.matches && aiNeedsLogin()) && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Log in to have AI tidy your thoughts and connect them to projects.' : 'Connect Claude, ChatGPT or Gemini in Account to have AI tidy your thoughts and connect them to projects.'),
     pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
-    all.length ? h('div', {}, byDay(all.slice(0, notesShown), (n) => noteCard(n, projectsOf, imagesById))) : h('p', { class: 'muted center empty' }, 'Your thoughts will show up here, with the time you said them.'),
+    all.length ? h('div', {}, byDay(all.slice(0, notesShown), (n) => noteCard(n, projectsOf, imagesById))) : h('p', { class: 'muted center empty' }, 'No thoughts at the moment'),
     all.length > notesShown &&
       h('p', { class: 'center' }, h('button', { class: 'link', onclick: () => {
         notesShown += 50;
