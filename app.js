@@ -2270,6 +2270,23 @@ function markOpen() {
   });
 }
 
+/** The sidebar can be narrowed to its icons. Remembered on this device. */
+const sideIsSlim = () => localStorage.getItem('ic.side') === 'slim';
+function showSide() {
+  const slim = sideIsSlim();
+  app.querySelector('.desk')?.classList.toggle('slim', slim);
+  const button = app.querySelector('.side-toggle');
+  if (!button) return;
+  button.setAttribute('aria-expanded', String(!slim));
+  button.title = slim ? 'Expand sidebar' : 'Collapse sidebar';
+}
+const sideToggle = () =>
+  h('button', { class: 'icon side-toggle', type: 'button', 'aria-label': 'Sidebar', onclick: () => {
+    if (sideIsSlim()) localStorage.removeItem('ic.side');
+    else localStorage.setItem('ic.side', 'slim');
+    showSide();
+  } }, icon('panel'));
+
 async function drawSide() {
   const mine = ++desk.sideRun;
   const { projects, notes, projectsOf } = await loadAll();
@@ -2285,11 +2302,12 @@ async function drawSide() {
     if (desk.page === 'new') app.querySelector('.page .draft')?.focus();
     else desk.focus = true;
   };
-  const link = (href, image, label) => h('a', { class: 'side-link', href }, icon(image), h('span', {}, label));
+  const link = (href, image, label) => h('a', { class: 'side-link', href, title: label }, icon(image), h('span', {}, label));
   const scroll = pane.querySelector('.side-projects')?.scrollTop || 0;
   pane.replaceChildren(
+    sideToggle(),
     h('div', { class: 'side-brand' }, wordmark()),
-    h('a', { class: 'side-new', href: '#/', onclick: writeNew }, icon('plus'), 'New thought'),
+    h('a', { class: 'side-new', href: '#/', title: 'New thought', onclick: writeNew }, icon('plus'), h('span', {}, 'New thought')),
     h('div', { class: 'side-links' }, link('#/notes', 'list', 'All thoughts'), link('#/projects', 'folder', 'Projects')),
     h(
       'div',
@@ -2299,6 +2317,7 @@ async function drawSide() {
     h('div', { class: 'side-foot' }, accountLink(), link('#/account', 'gear', 'Settings'))
   );
   pane.querySelector('.side-projects').scrollTop = scroll;
+  showSide();
 }
 
 async function drawList() {

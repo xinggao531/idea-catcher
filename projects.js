@@ -740,11 +740,21 @@ export function projectScreens(tools) {
     if (view.tab === 'board') now.board.ready();
   }
 
+  // Beside the text and board, Inspiration can be closed. Remembered on this device; phones have a tab for it.
+  const refsClosed = () => !phone.matches && localStorage.getItem('ic.refs') === 'closed';
+  function showRefs(open) {
+    if (open) localStorage.removeItem('ic.refs');
+    else localStorage.setItem('ic.refs', 'closed');
+    now.root.querySelector('.board-page').classList.toggle('refs-closed', !open);
+    drawRefs();
+    now.root.querySelector(open ? '.close-refs' : '.open-refs').focus({ preventScroll: true });
+  }
+
   function drawInspiration() {
     const onBoard = new Set(now.parts.board.items.map((i) => i.noteId || i.imageId));
     const refs = now.parts.refs.items.map((item) => ({ item, note: now.notes[item.noteId] })).filter((r) => r.note);
     return [
-      h('div', { class: 'refs-head' }, h('h2', {}, 'Inspiration'), h('button', { class: 'soft', type: 'button', 'aria-label': 'Add thoughts', onclick: addThoughts }, icon('plus'), 'Add')),
+      h('div', { class: 'refs-head' }, h('h2', {}, 'Inspiration'), h('button', { class: 'soft', type: 'button', 'aria-label': 'Add thoughts', onclick: addThoughts }, icon('plus'), 'Add'), h('button', { class: 'icon close-refs', type: 'button', 'aria-label': 'Close Inspiration', title: 'Close Inspiration', onclick: () => showRefs(false) }, icon('close'))),
       !refs.length && h('p', { class: 'muted' }, 'Add thoughts that belong to this project. Then put them on the board or in the text.'),
       ...refs.map(({ item, note }) => {
         const name = nameOfNote(note);
@@ -815,7 +825,7 @@ export function projectScreens(tools) {
       const panel = now?.root.querySelector('.related');
       (panel?.querySelectorAll('.suggestion')[at]?.querySelector('button') || panel?.querySelector('.find-more'))?.focus({ preventScroll: true });
     };
-    if (list.length && (!phone.matches || now.view.tab === 'refs')) setTimeout(() => markSeen(list), 800);
+    if (list.length && !refsClosed() && (!phone.matches || now.view.tab === 'refs')) setTimeout(() => markSeen(list), 800);
     return h(
       'div',
       { class: 'related' },
@@ -852,7 +862,7 @@ export function projectScreens(tools) {
     box.replaceChildren(...[...drawInspiration(), drawRelated()].filter(Boolean));
     box.scrollTop = scrollTop;
     const waitingNow = waitingFor();
-    now.root.querySelector('.part-tabs [data-tab="refs"]').classList.toggle('has-new', waitingNow.some((s) => s.state === 'new'));
+    now.root.querySelectorAll('.part-tabs [data-tab="refs"], .open-refs').forEach((b) => b.classList.toggle('has-new', waitingNow.some((s) => s.state === 'new')));
   }
   onProgress((id) => isOn(id) && refresh());
 
@@ -910,6 +920,7 @@ export function projectScreens(tools) {
     await flushAll();
     const next = await load(id);
     if (!next) return page('missing-page', '#/projects', h('div', { class: 'page-head' }, h('h1', {}, 'Project not found')), h('p', { class: 'muted' }, 'It may have been deleted on another device.'), h('p', {}, h('a', { class: 'text-link', href: '#/projects' }, 'Back to projects')));
+    if (tab === 'related') localStorage.removeItem('ic.refs');
     const { project } = next;
     const brief = project.description ?? project.summary ?? '';
     const view = (views[id] ||= { tab: 'text' });
@@ -927,13 +938,14 @@ export function projectScreens(tools) {
       '#/projects',
       h(
         'div',
-        { class: 'board-page' },
+        { class: `board-page ${localStorage.getItem('ic.refs') === 'closed' ? 'refs-closed' : ''}` },
         h(
           'div',
           { class: 'board-head' },
           typeTile(project),
           h('div', { class: 'board-name' }, h('h1', {}, project.name), h('button', { class: 'brief', type: 'button', 'aria-label': 'Edit description', onclick: editBrief }, brief || 'Describe this project to find related thoughts')),
           h('span', { class: 'save-state', role: 'status', 'data-state': 'saved' }, 'Saved'),
+          h('button', { class: 'soft open-refs', type: 'button', onclick: () => showRefs(true) }, icon('bookmark'), 'Inspiration'),
           h('button', { class: 'icon', type: 'button', 'aria-label': 'More for this project', onclick: () => menuSheet(project.name, [['Copy text', copy], ['Rename', () => rename(project)], ['Edit description', editBrief], ['Change type', typeSheet], statusRow(project), ['Delete project', () => remove(project), true]]) }, icon('more'))
         ),
         h('div', { class: 'part-tabs', role: 'group', 'aria-label': 'Part of the project' }, [['text', 'Text'], ['board', 'Board'], ['refs', 'Inspiration']].map(([slug, label]) => h('button', { type: 'button', 'data-tab': slug, onclick: () => {
