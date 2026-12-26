@@ -2,7 +2,8 @@
 // with no signal. Notes captured offline are filed by keywords and can be
 // re-sorted with AI later from Account.
 
-const CACHE = 'idea-catcher-v29';
+const CACHE = 'idea-catcher-v30';
+const PLACES = 'places-1'; // the list of towns, kept by places.js itself
 const SHELL = [
   './',
   'index.html',
@@ -22,6 +23,7 @@ const SHELL = [
   'related.js',
   'richtext.js',
   'pinboard.js',
+  'places.js',
   'train.js',
   'privacy.html',
   'terms.html',
@@ -51,7 +53,7 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== PLACES).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -60,7 +62,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   // Account and sync requests always go to the network, never the cache.
-  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/')) return;
+  if (e.request.method !== 'GET' || url.origin !== location.origin || url.pathname.startsWith('/api/') || url.pathname.endsWith('/places.bin')) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {

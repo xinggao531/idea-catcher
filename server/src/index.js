@@ -35,7 +35,7 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
-  'Permissions-Policy': 'camera=(), geolocation=(), microphone=(self)',
+  'Permissions-Policy': 'camera=(), geolocation=(self), microphone=(self)',
   'Content-Security-Policy': [
     "default-src 'self'",
     "script-src 'self'",
@@ -130,6 +130,7 @@ function cleanSettings(s) {
     models: perProvider(s.models, /^[\x21-\x7e]{1,200}$/),
     lang: value(s.lang, /^[A-Za-z0-9-]{2,35}$/),
     theme: value(s.theme, /^(pine|cream|plum)$/),
+    location: value(s.location, /^off$/),
   };
 }
 
@@ -424,13 +425,14 @@ async function handleApi(req, res, url) {
 
 // ---------- static files (only the app's own files, never server code) ----------
 
-const STATIC = /^\/(?:[\w-]+\.(?:html|js|css|webmanifest)|icons\/[\w.-]+\.png|vendor\/[\w.-]+\.js)$/;
+const STATIC = /^\/(?:[\w-]+\.(?:html|js|css|webmanifest)|places\.bin|icons\/[\w.-]+\.png|vendor\/[\w.-]+\.js)$/;
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json',
   '.png': 'image/png',
+  '.bin': 'application/octet-stream',
 };
 
 async function handleStatic(req, res, url) {

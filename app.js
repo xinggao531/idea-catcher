@@ -8,6 +8,7 @@ import { train } from './train.js';
 import * as boards from './board.js';
 import * as related from './related.js';
 import { projectScreens } from './projects.js';
+import * as places from './places.js';
 import { KIND_LABEL, app, fmtClock, fmtDay, fmtTime, h, icon, overlay, toast, wide } from './ui.js';
 import { KINDS, organizeOffline } from './ai.js';
 import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, suggestModel } from './ai.js';
@@ -218,9 +219,55 @@ async function capture(text, attachments, forProject) {
   // Written for a project: it is on the board at once, and sorted like any other note.
   if (forProject) await boards.addNote(forProject, pending.id).catch((e) => toast(e.message, 4000));
   render();
-  filing = filing.then(() => fileNote(pending)).catch((e) => console.error(e));
+  const place = locate(pending.id);
+  filing = filing.then(() => fileNote(pending, place)).catch((e) => console.error(e));
   return filing;
 }
+
+// ---------- where a thought was saved ----------
+
+/** Adds a location, or its name once that is known. One the note already has, or that was removed, stays that way. */
+const setPlace = (id, location) => db.edit('notes', id, (n) => (n.location === undefined || (n.location && !('name' in n.location)) ? { ...n, location } : null));
+
+/** Finds out where the device is and adds that to the note, without holding up saving. */
+async function locate(id) {
+  const spot = await places.here();
+  if (!spot) return null;
+  await setPlace(id, spot); // safe before the name is looked up
+  const name = await places.nameOf(spot);
+  if (name === null) return spot; // no internet yet: namePlaces() does it later
+  const location = { ...spot, name };
+  await setPlace(id, location);
+  return location;
+}
+
+/** Names the places of thoughts saved without internet. */
+async function namePlaces() {
+  let any = false;
+  for (const n of await db.getAll('notes')) {
+    if (!n.location || 'name' in n.location) continue;
+    const name = await places.nameOf(n.location);
+    if (name === null) break;
+    any = (await setPlace(n.id, { ...n.location, name })) || any;
+  }
+  if (any) render({ keepScroll: true });
+}
+
+const placeText = (n) => n.location && h('span', { class: 'place' }, ' · ', places.placeLabel(n.location));
+
+/** The rows about the location in a note's ••• sheet. */
+const placeRows = (note, close) =>
+  note.location
+    ? [
+        h('a', { class: 'group-row place-row', href: places.mapLink(note.location), target: '_blank', rel: 'noopener noreferrer' }, h('span', { class: 'row-name' }, 'Location'), h('span', { class: 'row-value link' }, places.placeLabel(note.location))),
+        actionRow('Remove location', async () => {
+          close();
+          await db.edit('notes', note.id, (n) => ({ ...n, location: null }));
+          toast('Location removed');
+          render({ keepScroll: true });
+        }),
+      ]
+    : [];
 
 async function aiInput({ text, attachments, createdAt, projects }) {
   const images = [];
@@ -250,9 +297,10 @@ async function sortText({ text, attachments, createdAt, projects }) {
  * Saves the sorted items as notes. Attachments stay with the first one. Projects
  * only get suggestions. Returns the names of the projects that got one.
  */
-async function saveItems({ note, attachments, items, by, projects }) {
+async function saveItems({ note, attachments, items, by, projects, place }) {
   // Notes from before project boards keep the project they were filed in.
   const projectId = note.projectId === PENDING ? '' : note.projectId;
+  const { location } = (await db.get('notes', note.id)) || note; // may have arrived meanwhile
   const names = new Set();
   const ids = [];
   for (const [i, item] of items.entries()) {
@@ -268,6 +316,7 @@ async function saveItems({ note, attachments, items, by, projects }) {
       tags: item.tags || [],
       createdAt: note.createdAt,
       organizedBy: by,
+      ...(location !== undefined ? { location } : {}),
       ...(note.updatedAt && i === 0 ? { updatedAt: note.updatedAt } : {}),
       ...(note.board && i === 0 ? { board: note.board } : {}),
       ...(attachments.length && i === 0 ? { imageIds: attachments.map((a) => a.id), ...(note.raw?.trim() ? {} : { wordless: true }) } : {}),
@@ -283,6 +332,12 @@ async function saveItems({ note, attachments, items, by, projects }) {
       });
     }
   }
+  // Found only after this: add it to every note made from this thought.
+  place?.then(async (found) => {
+    if (!found) return;
+    for (const id of ids) await setPlace(id, found);
+    render({ keepScroll: true });
+  }).catch((e) => console.error(e));
   if (by !== 'ai') return new Set(await related.suggestByWords(ids));
   const { projectsOf } = await loadAll();
   for (const [i, item] of items.entries()) {
@@ -297,14 +352,14 @@ async function saveItems({ note, attachments, items, by, projects }) {
 
 const inProgress = async () => (await db.getAll('projects')).filter((p) => p.status !== 'done');
 
-async function fileNote(pending) {
+async function fileNote(pending, place) {
   setBusy(true);
   try {
     const projects = await inProgress();
     const attachments = await attachmentsOf(pending);
     if (!pending.text.trim() && !attachments.length) return await db.remove('notes', pending.id);
     const { items, by } = await sortText({ text: pending.text, attachments, createdAt: pending.createdAt, projects });
-    const names = await saveItems({ note: pending, attachments, items, by, projects });
+    const names = await saveItems({ note: pending, attachments, items, by, projects, place });
     if (names.size) toast(`Saved. Suggested for ${[...names].join(', ')}`);
     else toast(by === 'ai' ? 'Saved and sorted ✨' : 'Saved to your thoughts');
   } finally {
@@ -632,6 +687,7 @@ async function noteMenu(note) {
           close();
           startProject(note);
         }),
+        ...placeRows(note, close),
         actionRow('Delete', async () => {
           if (await askDeleteNote(note)) close();
         }, true)
@@ -659,7 +715,7 @@ function noteCard(note, projectsOf, imagesById, { dated = false } = {}) {
     h(
       'a',
       { class: 'note-open', href: `#/note/${note.id}`, 'aria-label': `Edit ${name}` },
-      h('div', { class: 'note-meta' }, h('span', { class: 'kind' }, KIND_LABEL[note.kind] || KIND_LABEL.idea), ' · ', h('time', { datetime: new Date(note.createdAt).toISOString() }, (dated ? fmtTime : fmtClock)(note.createdAt))),
+      h('div', { class: 'note-meta' }, h('span', { class: 'kind' }, KIND_LABEL[note.kind] || KIND_LABEL.idea), ' · ', h('time', { datetime: new Date(note.createdAt).toISOString() }, (dated ? fmtTime : fmtClock)(note.createdAt)), placeText(note)),
       note.title && h('h3', {}, note.title),
       note.text && h('p', { class: 'note-text' }, note.text)
     ),
@@ -871,8 +927,10 @@ async function captureView(note) {
 
   const keep = () => {
     fit();
-    if (!id) localStorage.setItem('ic.draft', textarea.value);
-    else keepEdit(id, readEdit());
+    if (!id) {
+      localStorage.setItem('ic.draft', textarea.value);
+      places.getReady();
+    } else keepEdit(id, readEdit());
     updateSaveButton();
   };
   // On a laptop the text and title grow with what's in them (see .grows in styles.css),
@@ -1068,7 +1126,7 @@ async function captureView(note) {
     };
     const more = async () => noteMenu((await db.get('notes', id)) || note);
     const meta = (n, on) =>
-      h('p', { class: `page-meta kind-${n.kind || 'idea'}` }, h('span', { class: 'dot' }), h('span', {}, `${KIND_LABEL[n.kind] || KIND_LABEL.idea} · ${fmtTime(n.createdAt)}`), on.map(projectChip), startChip(n));
+      h('p', { class: `page-meta kind-${n.kind || 'idea'}` }, h('span', { class: 'dot' }), h('span', {}, `${KIND_LABEL[n.kind] || KIND_LABEL.idea} · ${fmtTime(n.createdAt)}`, placeText(n)), on.map(projectChip), startChip(n));
     const tags = (n) => h('div', { class: 'page-tags' }, (n.tags || []).map((t) => h('span', {}, `#${t}`)));
     if (title) {
       title.addEventListener('keydown', (e) => {
@@ -1293,7 +1351,7 @@ function searchInto(results) {
     const match = (s) => terms.every((t) => s.toLowerCase().includes(t));
     const ps = projects.filter((p) => match(`${p.name} ${p.description || p.summary || ''} ${boards.typeOf(p).label}`));
     const ns = notes
-      .filter((n) => n.projectId !== PENDING && match(`${n.title || ''} ${n.text} ${(n.tags || []).join(' ')} ${(projectsOf[n.id] || []).map((p) => p.name).join(' ')}`))
+      .filter((n) => n.projectId !== PENDING && match(`${n.title || ''} ${n.text} ${(n.tags || []).join(' ')} ${n.location?.name || ''} ${(projectsOf[n.id] || []).map((p) => p.name).join(' ')}`))
       .sort((a, b) => b.createdAt - a.createdAt);
     const is = images.filter((i) => !sync.isLocalOnly(i) && match(`${imgLabel(i)} ${i.description || ''} ${(i.drawing?.items || []).map((d) => d.text || '').join(' ')}`));
     if (!ps.length && !ns.length && !is.length) return results.append(h('p', { class: 'muted center' }, 'No matches.'));
@@ -1410,6 +1468,13 @@ function guestAI() {
   ];
 }
 
+/** Whether new thoughts get a location, and whether the browser stands in the way. */
+function placeState() {
+  const text = h('span', {}, places.isOn() ? 'Location added' : 'No location');
+  if (places.isOn()) places.permission().then((p) => p === 'denied' && (text.textContent = 'Blocked by this browser'));
+  return text;
+}
+
 /** What the preferences are now. Changing them happens on the Edit preferences page. */
 function preferencesSummary(keywordCount) {
   const p = getProvider();
@@ -1436,6 +1501,7 @@ function preferencesSummary(keywordCount) {
         ]),
     ...group('Appearance', null, infoRow('Theme', THEMES[window.theme.resolve(localStorage.getItem('ic.theme') || '')])),
     ...group('Language', null, infoRow('Spoken language', languageName(localStorage.getItem('ic.lang') || ''))),
+    ...group('Location', null, infoRow('New thoughts', placeState())),
     ...(account
       ? group(
           'Storage & sync',
@@ -1490,6 +1556,7 @@ function editPreferencesView() {
     try {
       await settings.save({ ...next, keys: filled(next.keys), models: filled(next.models) });
       if (account && storage !== account.storage) await sync.setStorage(storage);
+      if (next.location !== JSON.parse(settingsDraft?.original || '{}').location) places.here(); // turned on: the browser asks now
     } catch (e) {
       error.textContent = `Not saved: ${navigator.onLine ? e.message : 'you seem to be offline'}. Your changes are still here, so you can try again.`;
       saveButton.disabled = false;
@@ -1624,6 +1691,13 @@ function editPreferencesView() {
           )
         ),
         ...group('Language', null, field('speech-language', 'Spoken language', languageSelect(draft), h('p', { class: 'muted small' }, SR ? 'Used for voice transcription.' : 'Live transcription is not available here, so use the 🎤 on the iPhone keyboard.'))),
+        ...group(
+          'Location',
+          null,
+          field('add-location', 'New thoughts', choices('add-location', draft.location, [['', 'Add location'], ['off', 'Don’t add location']], (v) => {
+            draft.location = v;
+          }), h('p', { class: 'muted small' }, 'Shows the town, and the exact spot on a map. Your browser asks for permission first.'))
+        ),
         ...(account
           ? group(
               'Storage & sync',
@@ -2325,6 +2399,7 @@ addEventListener('ic-blocked', () => app.replaceChildren(h('main', { class: 'vie
 
 render();
 resumePending();
+namePlaces().catch((e) => console.error(e));
 
 // Accounts: find out whether we're signed in, then keep notes in sync. When
 // another device's changes arrive, redraw, unless the user is typing in a form.
@@ -2355,6 +2430,7 @@ function refreshSettings() {
 }
 document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && refreshSettings());
 addEventListener('online', refreshSettings);
+addEventListener('online', () => namePlaces().catch((e) => console.error(e)));
 sync.onSyncState(refreshSaveStatus);
 addEventListener('online', refreshSaveStatus);
 addEventListener('offline', refreshSaveStatus);

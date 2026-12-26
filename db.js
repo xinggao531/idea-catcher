@@ -79,6 +79,16 @@ export async function put(store, value) {
   return value;
 }
 
+/** Change a record in one step from what is stored now, as a change made here. `fn` returns the new record, or nothing to leave it. */
+export async function edit(store, id, fn) {
+  const done = await change(store, id, (r) => {
+    const next = live(r) && fn(r);
+    return next && { ...next, updatedAt: Math.max(Date.now(), (r.updatedAt || 0) + 1), _dirty: 1 };
+  });
+  if (done) changed(store);
+  return done;
+}
+
 export async function remove(store, id) {
   const existing = await wrap((await tx(store)).get(id));
   if (!existing) return;
