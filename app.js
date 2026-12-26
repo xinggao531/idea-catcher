@@ -589,6 +589,13 @@ async function refreshSaveStatus() {
 }
 
 /** What ••• on a note offers. */
+/** Starts a project from a thought, with the words on screen even if they aren't saved yet. */
+const startProject = (note) => {
+  const { title = note.wordless || note.title === autoTitle(note.text) ? '' : note.title || '', text = note.text } = readEdits()[note.id] || {};
+  return screens.startFrom({ id: note.id, title: title.trim(), text: text.trim() });
+};
+const startChip = (note) => h('button', { class: 'chip start-chip', type: 'button', onclick: () => startProject(note) }, icon('plus'), h('span', {}, 'Start a project'));
+
 async function noteMenu(note) {
   const { projects, projectsOf } = await loadAll();
   const on = projectsOf[note.id] || [];
@@ -621,6 +628,10 @@ async function noteMenu(note) {
             h('span', { class: 'row-name' }, 'Add to'),
             h('select', { class: 'move', 'aria-label': 'Add to project', onchange: add }, h('option', { value: '' }, 'Choose a project'), others.map((p) => h('option', { value: p.id }, p.name)))
           ),
+        actionRow('Start a project', () => {
+          close();
+          startProject(note);
+        }),
         actionRow('Delete', async () => {
           if (await askDeleteNote(note)) close();
         }, true)
@@ -1007,7 +1018,7 @@ async function captureView(note) {
     h(
       'section',
       { class: 'canvas', 'aria-label': id ? 'Edit note' : 'New note' },
-      id ? projects.length > 0 && h('p', { class: 'in-project' }, projects.map(projectChip)) : captureTarget(),
+      id ? h('p', { class: 'in-project' }, projects.map(projectChip), startChip(note)) : captureTarget(),
       title,
       h('div', { class: 'draft-box' }, textarea, prompt),
       draftTiles,
@@ -1057,7 +1068,7 @@ async function captureView(note) {
     };
     const more = async () => noteMenu((await db.get('notes', id)) || note);
     const meta = (n, on) =>
-      h('p', { class: `page-meta kind-${n.kind || 'idea'}` }, h('span', { class: 'dot' }), h('span', {}, `${KIND_LABEL[n.kind] || KIND_LABEL.idea} · ${fmtTime(n.createdAt)}`), on.map(projectChip));
+      h('p', { class: `page-meta kind-${n.kind || 'idea'}` }, h('span', { class: 'dot' }), h('span', {}, `${KIND_LABEL[n.kind] || KIND_LABEL.idea} · ${fmtTime(n.createdAt)}`), on.map(projectChip), startChip(n));
     const tags = (n) => h('div', { class: 'page-tags' }, (n.tags || []).map((t) => h('span', {}, `#${t}`)));
     if (title) {
       title.addEventListener('keydown', (e) => {

@@ -226,8 +226,11 @@ h1, h2, h3 { margin: 0; }
 .cam-strip { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: 60px; padding: 0 20px 8px; width: 100%; }
 .recording .cam-strip { justify-content: center; }
 .recording .cam-strip .danger { display: none; }
-.in-project { flex: none; margin: 0; padding: 14px 24px 0; display: flex; }
+.in-project { flex: none; margin: 0; padding: 14px 24px 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .in-project .chip { max-width: 100%; }
+.chip.start-chip { background: none; border: 1px solid var(--line); color: inherit; }
+.chip.start-chip .i { width: 18px; height: 18px; color: inherit; }
+.recording .chip.start-chip { display: none; }
 .capture .in-project + input.draft-title[type="text"] { padding-top: 10px; }
 .cam-back { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px 0 0; }
 .recording .cam-back .i { display: none; } /* room for the timer */
