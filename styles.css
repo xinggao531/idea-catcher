@@ -890,9 +890,10 @@ body.busy .busy-bar::after {
   .side-link { display: flex; align-items: center; gap: 18px; min-height: 52px; padding: 0 20px; border-radius: 16px; font-size: 16.5px; }
   .side-link .i { width: 26px; height: 26px; stroke-width: 1.7; }
   .side-link .i-folder { fill: none; }
-  .side-projects { flex: 1; min-height: 0; overflow-y: auto; margin-top: 24px; }
-  .side-projects h2 { font-size: 13px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); padding: 0 18px 8px; }
-  .side-project { display: flex; align-items: center; gap: 16px; min-height: 44px; padding: 0 22px; border-radius: 14px; }
+  .side-projects { flex: 1; min-height: 0; overflow-y: auto; margin-top: 4px; }
+  /* under Projects, in line with its name */
+  .side-project { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 16px 0 37px; border-radius: 14px; }
+  .side-project .dot { width: 11px; height: 11px; }
   .side-project span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .side-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: none; padding: 16px 8px 0; }
   .side-foot .side-link { gap: 12px; padding: 0 12px; }
@@ -910,9 +911,10 @@ body.busy .busy-bar::after {
 
   .desk-page { --bg: #fdf4e7; background: var(--bg); color: var(--text); margin-top: 34px; min-height: 0; border-radius: 16px 16px 0 0; overflow-y: auto; box-shadow: 0 0 0 1px rgb(67 32 28 / 0.08); }
   .desk-page > .view { max-width: 760px; margin: 0; padding: 32px 44px 60px; }
-  /* projects use the list's place as well */
+  /* projects and settings use the list's place as well */
   .desk.solo { grid-template-columns: clamp(216px, 18.8vw, 300px) minmax(0, 1fr); }
   .desk.solo .desk-list { display: none; }
+  .desk.solo .desk-page > .view { margin: 0 auto; }
   .desk-page > .project-page { min-height: 100%; background: none; }
   .desk .project-strip { display: none; }
   .desk .paper { padding: 28px 36px 48px; }
@@ -979,6 +981,7 @@ body.busy .busy-bar::after {
   .desk-side { padding-left: 12px; padding-right: 12px; }
   .side-new { gap: 8px; }
   .side-link { gap: 14px; padding: 0 16px; white-space: nowrap; }
+  .side-project { padding-left: 33px; }
   .side-foot .side-link { gap: 8px; padding: 0 8px; }
   .page .shutter { gap: 8px; }
   .page .plus { gap: 8px; padding: 0 10px; }
@@ -988,7 +991,6 @@ body.busy .busy-bar::after {
   .desk-side { padding-top: 28px; padding-bottom: 18px; }
   .side-new { margin: 22px 8px 18px; }
   .side-link { min-height: 44px; }
-  .side-projects { margin-top: 14px; }
   .side-project { min-height: 38px; }
   .page-bar { padding-bottom: 24px; }
 }

@@ -1181,21 +1181,21 @@ function searchable(header, above, ...list) {
 const noteTrain = (notes) => train([...notes].sort((a, b) => b.createdAt - a.createdAt).slice(0, 3).map((n) => n.kind));
 
 let notesShown = 50;
-const KIND_LISTS = { journal: 'Journal', reference: 'References' }; // in the laptop's sidebar
 
 /** Every note, or only those of one kind. */
-async function notesView(kind) {
+async function notesView() {
   const { notes, images, projectsOf } = await loadAll();
   const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
   const pendingCount = notes.filter((n) => n.projectId === PENDING).length;
-  const all = notes.filter((n) => n.projectId !== PENDING && (!kind || n.kind === kind)).sort((a, b) => b.createdAt - a.createdAt);
+  const all = notes.filter((n) => n.projectId !== PENDING).sort((a, b) => b.createdAt - a.createdAt);
   return searchable(
-    kind ? header(KIND_LISTS[kind], '#/notes') : header('Thoughts', '#/', !wide.matches && accountLink()),
+    header('Thoughts', '#/', !wide.matches && accountLink()),
     [noteTrain(notes)],
-    guestCard(),
-    settings.loaded() && !hasKey() && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Log in to have AI tidy your thoughts and connect them to projects.' : 'Connect Claude, ChatGPT or Gemini in Account to have AI tidy your thoughts and connect them to projects.'),
+    // Laptops have Log in in the sidebar.
+    !wide.matches && guestCard(),
+    settings.loaded() && !hasKey() && !(wide.matches && aiNeedsLogin()) && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Log in to have AI tidy your thoughts and connect them to projects.' : 'Connect Claude, ChatGPT or Gemini in Account to have AI tidy your thoughts and connect them to projects.'),
     pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
-    all.length ? h('div', {}, byDay(all.slice(0, notesShown), (n) => noteCard(n, projectsOf, imagesById))) : h('p', { class: 'muted center empty' }, kind ? 'Nothing here yet. Thoughts are added here as they are sorted.' : 'Your thoughts will show up here, with the time you said them.'),
+    all.length ? h('div', {}, byDay(all.slice(0, notesShown), (n) => noteCard(n, projectsOf, imagesById))) : h('p', { class: 'muted center empty' }, 'No thoughts at the moment'),
     all.length > notesShown &&
       h('p', { class: 'center' }, h('button', { class: 'link', onclick: () => {
         notesShown += 50;
@@ -2186,14 +2186,12 @@ async function render({ keepScroll = false, scrollTo } = {}) {
   let view;
   if (route === 'notes') {
     view = await notesView();
-  } else if (route === 'kind' && KIND_LISTS[id]) {
-    view = await notesView(id);
   } else if (route === 'projects') {
     view = id === 'new' ? await screens.start() : await screens.gallery();
   } else if (route === 'project' && id) {
     view = await screens.board(id, tab);
-  } else if (route === 'search') {
-    // Old address of the search screen, now part of the list.
+  } else if (route === 'search' || route === 'kind') {
+    // Old addresses, now part of the list.
     view = await notesView();
   } else if (route === 'account' || route === 'settings') {
     // '#/settings' is the screen's old address; links to it still work.
@@ -2233,13 +2231,13 @@ async function render({ keepScroll = false, scrollTo } = {}) {
 
 // The list and the page are drawn separately, so opening a note leaves the list
 // where it is, and choosing another list leaves the page (and a recording) alone.
-// `list` is an address; `page` is 'new', 'note/<id>' or an address. Project pages take
-// the list's place as well.
+// `list` is an address; `page` is 'new', 'note/<id>' or an address. Addresses (projects,
+// settings) take the list's place as well.
 const desk = { list: '#/notes', page: '', lastNote: '', drawnList: '', redraw: false, listRun: 0, pageRun: 0, sideRun: 0 };
 
 function readDeskAddress() {
   const [, route, id] = (location.hash || '#/').split('/');
-  const list = { notes: '#/notes', search: '#/notes', kind: KIND_LISTS[id] ? `#/kind/${id}` : '#/notes' }[route];
+  const list = { notes: '#/notes', search: '#/notes', kind: '#/notes' }[route];
   if (list && list !== desk.list) {
     desk.list = list;
     search.q = '';
@@ -2277,7 +2275,7 @@ async function renderDesk() {
 function markOpen() {
   const id = desk.page.startsWith('note/') ? desk.page.slice(5) : '';
   const project = /^#\/project/.test(desk.page);
-  app.querySelector('.desk')?.classList.toggle('solo', project);
+  app.querySelector('.desk')?.classList.toggle('solo', desk.page.startsWith('#'));
   const place = /^#\/(account|settings)/.test(desk.page) ? '#/account' : project ? desk.page.split('/').slice(0, desk.page.startsWith('#/projects') ? 2 : 3).join('/') : desk.list;
   app.querySelectorAll('.desk-list .note').forEach((el) => el.classList.toggle('open', el.dataset.id === id));
   app.querySelectorAll('.desk-side a[href]').forEach((el) => {
@@ -2307,11 +2305,10 @@ async function drawSide() {
   pane.replaceChildren(
     h('div', { class: 'side-brand' }, wordmark()),
     h('a', { class: 'side-new', href: '#/', onclick: writeNew }, icon('plus'), 'New thought'),
-    h('div', { class: 'side-links' }, link('#/notes', 'list', 'All thoughts'), link('#/projects', 'folder', 'Projects'), link('#/kind/journal', 'notes', KIND_LISTS.journal), link('#/kind/reference', 'bookmark', KIND_LISTS.reference)),
+    h('div', { class: 'side-links' }, link('#/notes', 'list', 'All thoughts'), link('#/projects', 'folder', 'Projects')),
     h(
       'div',
-      { class: 'side-projects' },
-      projects.length > 0 && h('h2', {}, 'Projects'),
+      { class: 'side-projects', role: 'group', 'aria-label': 'Projects in progress' },
       projects.filter((p) => p.status !== 'done').sort((a, b) => b.updatedAt - a.updatedAt).map((p) => h('a', { class: `side-project kind-${mainKind(p.id)}`, href: `#/project/${p.id}`, title: p.name }, h('span', { class: 'dot' }), h('span', {}, p.name)))
     ),
     h('div', { class: 'side-foot' }, accountLink(), link('#/account', 'gear', 'Settings'))
@@ -2322,8 +2319,7 @@ async function drawSide() {
 async function drawList() {
   const mine = ++desk.listRun;
   const address = desk.list;
-  const [, route, id] = address.split('/');
-  const view = await notesView(route === 'kind' ? id : undefined);
+  const view = await notesView();
   await view.ready;
   const pane = app.querySelector('.desk-list');
   if (mine !== desk.listRun || !pane) return;
