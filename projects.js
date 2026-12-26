@@ -183,7 +183,12 @@ export function projectScreens(tools) {
 
     const status = h('p', { class: 'muted found-status', role: 'status' });
     const results = h('div', { class: 'found' });
-    const say = (text) => (status.textContent = text);
+    const heading = h('h2', { class: 'step', hidden: true }, 'Related thoughts'); // until there is something to show
+    const showHeading = () => (heading.hidden = !status.textContent && !results.children.length);
+    const say = (text) => {
+      status.textContent = text;
+      showHeading();
+    };
     const drawFound = () => {
       const chosen = [...new Set([from, ...s.chosen])].filter((id) => notesById[id] && !found.some((f) => f.noteId === id)).map((id) => ({ noteId: id, reason: id === from ? 'You’re starting from this thought' : 'Chosen earlier' }));
       results.replaceChildren(
@@ -217,6 +222,7 @@ export function projectScreens(tools) {
             );
           })
       );
+      showHeading();
     };
     const search = async (useAI) => {
       clearTimeout(timer);
@@ -303,7 +309,7 @@ export function projectScreens(tools) {
       h('label', { class: 'step', for: 'idea' }, 'Describe your idea'),
       text,
       h('div', { class: 'start-row' }, h('button', { class: 'soft', type: 'button', onclick: () => search(true) }, icon('sparkle'), 'Find related thoughts'), h('label', { class: 'start-name' }, h('span', {}, 'Name'), name)),
-      h('h2', { class: 'step' }, 'Related thoughts'),
+      heading,
       status,
       results,
       h('div', { class: 'start-bar' }, create, h('a', { class: 'quiet', href: back, onclick: () => localStorage.removeItem(START) }, 'Cancel'))

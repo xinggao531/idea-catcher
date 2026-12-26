@@ -583,38 +583,6 @@ function savedLabel(note) {
   return h('span', { class: `saved-label ${text.startsWith('Waiting') ? 'waiting' : ''}`, 'data-note': note.id, title }, text);
 }
 
-function openAuth(mode) {
-  overlay((close) =>
-    h(
-      'div',
-      { class: 'viewer' },
-      h('h3', {}, 'Keep your notes safe'),
-      h('p', { class: 'muted small' }, 'A free account saves your notes and lets you use them on your other devices. Notes already on this device are added to your account.'),
-      authForm({ mode, onDone: close })
-    )
-  );
-}
-
-// Guests are offered an account; nothing is shown once signed in. Until the server
-// answers (or when there isn't one), don't offer a sign-up that can't work.
-const canSignUp = () => !sync.getAccount() && sync.isServerAvailable() === true;
-
-function guestCard() {
-  return h(
-    'section',
-    { class: 'save-status', 'aria-label': 'Account', hidden: !!sync.getAccount() },
-    h('span', { class: 'save-icon', 'aria-hidden': 'true' }, '📱'),
-    h('div', { class: 'save-text' }, h('strong', {}, canSignUp() ? 'Not signed in' : 'Saved on this device'), h('span', { class: 'muted small' }, 'Notes are saved on this device only.')),
-    canSignUp() &&
-      h(
-        'div',
-        { class: 'save-actions' },
-        h('button', { class: 'primary', onclick: () => openAuth('signup') }, 'Sign up free'),
-        h('button', { class: 'secondary', onclick: () => openAuth('signin') }, 'Log in')
-      )
-  );
-}
-
 // Account's one line about syncing.
 function syncLine() {
   const st = sync.syncState;
@@ -638,7 +606,6 @@ async function refreshSaveStatus() {
   const upToDate = syncButton && (await sync.isUpToDate());
   if (mine !== statusRun) return;
   syncButton?.classList.toggle('synced', upToDate); // grey when there is nothing to do
-  app.querySelector('.save-status')?.replaceWith(guestCard());
   app.querySelector('.sync-line')?.replaceWith(syncLine());
   labels.forEach((el, i) => notes[i] && el.replaceWith(savedLabel(notes[i])));
 }
@@ -1076,9 +1043,10 @@ async function captureView(note) {
     h(
       'section',
       { class: 'canvas', 'aria-label': id ? 'Edit note' : 'New note' },
-      id ? h('p', { class: 'in-project' }, projects.map(projectChip), startChip(note)) : captureTarget(),
+      !id && captureTarget(),
       title,
       h('div', { class: 'draft-box' }, textarea, prompt),
+      id && h('p', { class: 'in-project' }, projects.map(projectChip), startChip(note)),
       draftTiles,
       h(
         'div',
@@ -1260,9 +1228,8 @@ async function notesView() {
   return searchable(
     header('Thoughts', '#/', !wide.matches && accountLink()),
     [noteTrain(notes)],
-    // Laptops have Log in in the sidebar.
-    !wide.matches && guestCard(),
-    settings.loaded() && !hasKey() && !(wide.matches && aiNeedsLogin()) && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Log in to have AI tidy your thoughts and connect them to projects.' : 'Connect Claude, ChatGPT or Gemini in Account to have AI tidy your thoughts and connect them to projects.'),
+    // Guests only get Log in at the top right, or in a laptop's sidebar.
+    settings.loaded() && !hasKey() && !aiNeedsLogin() && h('a', { class: 'banner', href: '#/account' }, 'Connect Claude, ChatGPT or Gemini in Account to have AI tidy your thoughts and connect them to projects.'),
     pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
     all.length ? h('div', {}, byDay(all.slice(0, notesShown), (n) => noteCard(n, projectsOf, imagesById))) : h('p', { class: 'muted center empty' }, 'No thoughts at the moment'),
     all.length > notesShown &&
