@@ -2231,8 +2231,8 @@ async function render({ keepScroll = false, scrollTo } = {}) {
 
 // The list and the page are drawn separately, so opening a note leaves the list
 // where it is, and choosing another list leaves the page (and a recording) alone.
-// `list` is an address; `page` is 'new', 'note/<id>' or an address. Project pages take
-// the list's place as well.
+// `list` is an address; `page` is 'new', 'note/<id>' or an address. Addresses (projects,
+// settings) take the list's place as well.
 const desk = { list: '#/notes', page: '', lastNote: '', drawnList: '', redraw: false, listRun: 0, pageRun: 0, sideRun: 0 };
 
 function readDeskAddress() {
@@ -2275,7 +2275,7 @@ async function renderDesk() {
 function markOpen() {
   const id = desk.page.startsWith('note/') ? desk.page.slice(5) : '';
   const project = /^#\/project/.test(desk.page);
-  app.querySelector('.desk')?.classList.toggle('solo', project);
+  app.querySelector('.desk')?.classList.toggle('solo', desk.page.startsWith('#'));
   const place = /^#\/(account|settings)/.test(desk.page) ? '#/account' : project ? desk.page.split('/').slice(0, desk.page.startsWith('#/projects') ? 2 : 3).join('/') : desk.list;
   app.querySelectorAll('.desk-list .note').forEach((el) => el.classList.toggle('open', el.dataset.id === id));
   app.querySelectorAll('.desk-side a[href]').forEach((el) => {

@@ -911,9 +911,10 @@ body.busy .busy-bar::after {
 
   .desk-page { --bg: #fdf4e7; background: var(--bg); color: var(--text); margin-top: 34px; min-height: 0; border-radius: 16px 16px 0 0; overflow-y: auto; box-shadow: 0 0 0 1px rgb(67 32 28 / 0.08); }
   .desk-page > .view { max-width: 760px; margin: 0; padding: 32px 44px 60px; }
-  /* projects use the list's place as well */
+  /* projects and settings use the list's place as well */
   .desk.solo { grid-template-columns: clamp(216px, 18.8vw, 300px) minmax(0, 1fr); }
   .desk.solo .desk-list { display: none; }
+  .desk.solo .desk-page > .view { margin: 0 auto; }
   .desk-page > .project-page { min-height: 100%; background: none; }
   .desk .project-strip { display: none; }
   .desk .paper { padding: 28px 36px 48px; }
