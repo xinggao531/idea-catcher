@@ -1,13 +1,14 @@
 // Local storage for Train of Thought. Everything lives in IndexedDB on the phone:
-// projects, notes and screenshots (stored as Blobs so they stay full quality).
+// projects, notes and screenshots (stored as Blobs so they stay full quality),
+// the sections of project boards (modules) and suggested thoughts (see board.js).
 //
 // Every local write stamps `updatedAt` and marks the record `_dirty` so the
 // sync code (sync.js) knows what to upload. Deletes keep a small "tombstone"
 // ({id, deleted: true}) so the delete can reach other devices; reads hide them.
 
 const DB_NAME = 'idea-catcher';
-const DB_VERSION = 1;
-const STORES = ['projects', 'notes', 'images'];
+const DB_VERSION = 2; // 2: project boards (modules) and suggestions
+export const STORES = ['projects', 'notes', 'images', 'modules', 'suggestions'];
 
 let dbPromise;
 
@@ -24,8 +25,17 @@ function open() {
         }
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      // A newer version of the app, open in another tab, needs this one to let go.
+      req.result.onversionchange = () => {
+        req.result.close();
+        location.reload();
+      };
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
+    // An older version is still open in another tab.
+    req.onblocked = () => dispatchEvent(new Event('ic-blocked'));
   });
   return dbPromise;
 }
@@ -123,7 +133,7 @@ export async function change(store, id, fn) {
 /** Count of real (non-deleted) records, for "upload N notes" messages. */
 export async function countLive() {
   let n = 0;
-  for (const s of STORES) n += (await getAll(s)).length;
+  for (const s of ['projects', 'notes', 'images']) n += (await getAll(s)).length;
   return n;
 }
 
@@ -152,6 +162,8 @@ export async function exportAll() {
     exportedAt: new Date().toISOString(),
     projects: (await getAll('projects')).map(({ _dirty, ...r }) => r),
     notes: (await getAll('notes')).map(({ _dirty, ...r }) => r),
+    modules: (await getAll('modules')).map(({ _dirty, ...r }) => r),
+    suggestions: (await getAll('suggestions')).map(({ _dirty, ...r }) => r),
     images: await Promise.all(
       images.map(async ({ blob, _dirty, ...rest }) => ({ ...rest, dataURL: blob ? await blobToDataURL(blob) : null }))
     ),
@@ -161,7 +173,7 @@ export async function exportAll() {
 export async function importAll(data) {
   if (!data || data.app !== 'idea-catcher') throw new Error('This is not a Train of Thought backup file.');
   for (const p of data.projects || []) await put('projects', p);
-  for (const n of data.notes || []) await put('notes', n);
+  for (const store of ['notes', 'modules', 'suggestions']) for (const r of data[store] || []) await put(store, r);
   for (const { dataURL, ...rest } of data.images || []) {
     if (!dataURL) continue;
     const blob = dataURLToBlob(dataURL);

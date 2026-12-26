@@ -5,114 +5,23 @@ import * as settings from './settings.js';
 import { ask } from './dialog.js';
 import { TRAINS, avatar, photoOf } from './avatar.js';
 import { train } from './train.js';
-import { CATEGORIES, KINDS, categoryById, organizeOffline } from './ai.js';
+import * as boards from './board.js';
+import * as related from './related.js';
+import { projectScreens } from './projects.js';
+import { KIND_LABEL, app, fmtClock, fmtDay, fmtTime, h, icon, overlay, toast, wide } from './ui.js';
+import { KINDS, organizeOffline } from './ai.js';
 import { PROVIDERS, aiName, getKey, getModel, getProvider, hasKey, listModels, organizeWithAI, suggestModel } from './ai.js';
 
 const PENDING = '__pending'; // saved, being sorted
 const DRAFT = '__draft'; // attached to the note being written
 const stagedFor = (noteId) => `__edit:${noteId}`; // added while editing a note, not saved yet
 const MAX_FILE = 8 * 1024 * 1024; // the server's limit
-const app = document.getElementById('app');
-
-// ---------- tiny DOM helper (all user text goes through textContent) ----------
-
-function h(tag, attrs = {}, ...children) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v == null || v === false) continue;
-    if (k === 'class') el.className = v;
-    else if (k === 'style' && typeof v === 'object') Object.assign(el.style, v);
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else if (k === 'value' || (k in el && typeof v !== 'string')) el[k] = v;
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const c of children.flat()) {
-    if (c == null || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
-  }
-  return el;
-}
-
-// Line icons, on a 24 × 24 grid.
-const ICONS = {
-  back: 'M15 5l-7 7 7 7',
-  notes: 'M6 5h12a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM8.5 3v4M12 3v4M15.5 3v4M8.5 11h7M8.5 14h7M8.5 17h7',
-  mic: 'M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6',
-  plus: 'M12 4v16M4 12h16',
-  search: 'M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13zM15.5 15.5L21 21',
-  more: 'M5 12h.01M12 12h.01M19 12h.01',
-  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
-  camera: 'M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1zM12 10a4 4 0 1 1 0 8 4 4 0 0 1 0-8z',
-  file: 'M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L10 17a1.7 1.7 0 0 1-2.4-2.4L15 7.3',
-  draw: 'M4 20l1-4.5L16.5 4a2 2 0 0 1 3 0l.5.5a2 2 0 0 1 0 3L8.500 19z',
-  list: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM8 9h8M8 12h8M8 15h5',
-  bookmark: 'M7 4h10a1 1 0 0 1 1 1v15l-6-4.500L6 20V5a1 1 0 0 1 1-1z',
-  gear: 'M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM10.300 3h3.400l.5 2.600 2 1.150 2.500-.9 1.700 2.900-2 1.750v2.300l2 1.750-1.700 2.900-2.500-.9-2 1.150-.5 2.600h-3.400l-.5-2.600-2-1.150-2.500.9-1.700-2.900 2-1.750v-2.300l-2-1.750 1.700-2.900 2.500.9 2-1.150z',
-  check: 'M5 12.500l4.500 4.500L19 7.500',
-  trash: 'M4 7h16M9 7V4h6v3M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13M10 11v6M14 11v6',
-};
-function icon(name) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('class', `i i-${name}`);
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', ICONS[name]);
-  svg.append(path);
-  return svg;
-}
-
-function toast(msg, ms = 2600) {
-  document.querySelectorAll('.toast').forEach((old) => old.remove());
-  const t = h('div', { class: 'toast', role: 'status' }, msg);
-  document.body.append(t);
-  setTimeout(() => t.classList.add('show'), 10);
-  setTimeout(() => {
-    t.classList.remove('show');
-    setTimeout(() => t.remove(), 300);
-  }, ms);
-}
-
-// ---------- formatting ----------
-
-const fmtClock = (ts) => new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
-function fmtDay(ts) {
-  const d = new Date(ts);
-  const now = new Date();
-  if (d.toDateString() === now.toDateString()) return 'Today';
-  if (new Date(now - 864e5).toDateString() === d.toDateString()) return 'Yesterday';
-  const opts = { weekday: 'short', month: 'short', day: 'numeric' };
-  if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric';
-  return d.toLocaleDateString([], opts);
-}
-
-function fmtTime(ts) {
-  return `${fmtDay(ts)} · ${fmtClock(ts)}`;
-}
-
-// Laptops show three columns: the sidebar, a list, and the open page. Phones show one screen.
-const wide = matchMedia('(min-width: 1024px)');
-
-const KIND_LABEL = { idea: 'Idea', todo: 'To-do', reference: 'Reference', question: 'Question', journal: 'Journal' };
 
 // ---------- data helpers ----------
 
 async function loadAll() {
-  const [projects, notes, images] = await Promise.all([db.getAll('projects'), db.getAll('notes'), db.getAll('images')]);
-  return { projects, notes, images };
-}
-
-async function touchProject(id) {
-  const p = await db.get('projects', id);
-  if (p) await db.put('projects', { ...p, updatedAt: Date.now() });
-}
-
-async function deleteProject(id) {
-  for (const n of await db.byProject('notes', id)) await db.remove('notes', n.id);
-  for (const i of await db.byProject('images', id)) await db.remove('images', i.id);
-  await db.remove('projects', id);
+  const data = await boards.loadBoardData();
+  return { ...data, projectsOf: boards.projectsByNote(data) };
 }
 
 // ---------- images ----------
@@ -300,42 +209,19 @@ async function deleteImage(id) {
 let filing = Promise.resolve();
 
 // Saves the raw capture first (so nothing is lost if the phone locks mid-way),
-// then sorts it. Captures are filed one at a time so a new project created by
+// then sorts it. Captures are sorted one at a time so a new note made by
 // one note is visible when the next note is sorted.
-async function capture(text, attachments) {
+async function capture(text, attachments, forProject) {
   const createdAt = Date.now();
   const pending = await db.put('notes', { id: db.uid(), projectId: PENDING, text, raw: text, imageIds: attachments.map((i) => i.id), createdAt });
   for (const i of attachments) await db.put('images', { ...i, projectId: PENDING, createdAt });
+  // Written for a project: it is on the board at once, and sorted like any other note.
+  if (forProject) await boards.addNote(forProject, pending.id).catch((e) => toast(e.message, 4000));
   render();
   filing = filing.then(() => fileNote(pending)).catch((e) => console.error(e));
   return filing;
 }
 
-async function resolveProject(item, projects) {
-  let project = item.project_id && projects.find((p) => p.id === item.project_id);
-  if (!project && item.new_project_name) {
-    const name = item.new_project_name.trim().toLowerCase();
-    project = projects.find((p) => p.name.trim().toLowerCase() === name);
-  }
-  if (!project) {
-    project = {
-      id: db.uid(),
-      name: item.new_project_name || 'Untitled project',
-      category: item.new_project_category,
-      summary: '',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    projects.push(project);
-  }
-  if (item.project_summary) project.summary = item.project_summary;
-  if (!CATEGORIES.some((c) => c.id === project.category)) project.category = item.new_project_category;
-  project.updatedAt = Date.now();
-  await db.put('projects', project);
-  return project;
-}
-
-// What the AI gets to see: up to five pictures, and the names of other files.
 async function aiInput({ text, attachments, createdAt, projects }) {
   const images = [];
   for (const i of attachments.filter((a) => !a.file && a.blob).slice(0, 5)) {
@@ -351,24 +237,30 @@ async function sortText({ text, attachments, createdAt, projects }) {
       return { items: await organizeWithAI(await aiInput({ text, attachments, createdAt, projects })), by: 'ai' };
     } catch (e) {
       console.error(e);
-      toast(`Couldn't reach ${PROVIDERS[getProvider()].short} (${e.message || e}). Filed by keywords for now.`, 5000);
+      toast(`Couldn't reach ${PROVIDERS[getProvider()].short} (${e.message || e}). Saved as it is for now.`, 5000);
     }
   }
   const [first] = attachments;
-  const items = organizeOffline({ text: text || (first ? imgLabel(first) : ''), projects });
+  const items = organizeOffline({ text: text || (first ? imgLabel(first) : '') });
   if (!text.trim()) items[0].note = ''; // the title says it all
   return { items, by: 'keywords' };
 }
 
-/** Saves the sorted items as notes. Attachments stay with the first one. */
+/**
+ * Saves the sorted items as notes. Attachments stay with the first one. Projects
+ * only get suggestions. Returns the names of the projects that got one.
+ */
 async function saveItems({ note, attachments, items, by, projects }) {
+  // Notes from before project boards keep the project they were filed in.
+  const projectId = note.projectId === PENDING ? '' : note.projectId;
   const names = new Set();
+  const ids = [];
   for (const [i, item] of items.entries()) {
-    const project = await resolveProject(item, projects);
-    names.add(project.name);
+    const id = i === 0 ? note.id : db.uid();
+    ids.push(id);
     await db.put('notes', {
-      id: i === 0 ? note.id : db.uid(),
-      projectId: project.id,
+      id,
+      projectId,
       title: item.title,
       text: item.note,
       raw: note.raw,
@@ -384,25 +276,37 @@ async function saveItems({ note, attachments, items, by, projects }) {
     for (const a of attachments) {
       await db.put('images', {
         ...a,
-        projectId: project.id,
+        projectId,
         caption: a.file ? a.caption : item.title,
         description: attachments.length === 1 && !a.file ? item.note : '',
         organizedBy: by,
       });
     }
   }
+  if (by !== 'ai') return new Set(await related.suggestByWords(ids));
+  const { projectsOf } = await loadAll();
+  for (const [i, item] of items.entries()) {
+    for (const { project_id, reason } of item.related) {
+      const project = projects.find((p) => p.id === project_id);
+      if (!project || projectsOf[ids[i]]?.some((p) => p.id === project_id)) continue;
+      if (await boards.suggest(project_id, [{ noteId: ids[i], reason }])) names.add(project.name);
+    }
+  }
   return names;
 }
+
+const inProgress = async () => (await db.getAll('projects')).filter((p) => p.status !== 'done');
 
 async function fileNote(pending) {
   setBusy(true);
   try {
-    const projects = await db.getAll('projects');
+    const projects = await inProgress();
     const attachments = await attachmentsOf(pending);
     if (!pending.text.trim() && !attachments.length) return await db.remove('notes', pending.id);
     const { items, by } = await sortText({ text: pending.text, attachments, createdAt: pending.createdAt, projects });
     const names = await saveItems({ note: pending, attachments, items, by, projects });
-    toast(`Filed under ${[...names].join(', ')}${by === 'ai' ? ' ✨' : ''}`);
+    if (names.size) toast(`Saved. Suggested for ${[...names].join(', ')}`);
+    else toast(by === 'ai' ? 'Saved and sorted ✨' : 'Saved to your thoughts');
   } finally {
     setBusy(false);
     render();
@@ -426,27 +330,18 @@ async function resortWithAI() {
   setBusy(true);
   let done = 0;
   try {
-    const projects = await db.getAll('projects');
-    const autoProjects = new Set();
+    const projects = await inProgress();
     for (const n of notes) {
       const attachments = await attachmentsOf(n);
       const text = n.wordless ? '' : n.raw || n.text;
       const items = await organizeWithAI(await aiInput({ text, attachments, createdAt: n.createdAt, projects }));
-      autoProjects.add(n.projectId);
       await saveItems({ note: { ...n, raw: text }, attachments, items, by: 'ai', projects });
       done++;
     }
     for (const img of images) {
       const items = await organizeWithAI(await aiInput({ text: '', attachments: [img], createdAt: img.createdAt, projects }));
-      autoProjects.add(img.projectId);
-      const project = await resolveProject(items[0], projects);
-      await db.put('images', { ...img, projectId: project.id, caption: items[0].title, description: items[0].note, organizedBy: 'ai' });
+      await db.put('images', { ...img, caption: items[0].title, description: items[0].note, organizedBy: 'ai' });
       done++;
-    }
-    // Drop keyword "inbox" projects that are now empty.
-    for (const id of autoProjects) {
-      const [n, i] = await Promise.all([db.byProject('notes', id), db.byProject('images', id)]);
-      if (!n.length && !i.length) await db.remove('projects', id);
     }
     toast(`Re-sorted ${done} item${done === 1 ? '' : 's'} ✨`);
   } catch (e) {
@@ -694,20 +589,17 @@ async function refreshSaveStatus() {
 }
 
 /** What ••• on a note offers. */
-function noteMenu(note, projectsById) {
-  const others = Object.values(projectsById)
-    .filter((p) => p.id !== note.projectId)
-    .sort((a, b) => a.name.localeCompare(b.name));
+async function noteMenu(note) {
+  const { projects, projectsOf } = await loadAll();
+  const on = projectsOf[note.id] || [];
+  const others = projects.filter((p) => p.status !== 'done' && !on.includes(p)).sort((a, b) => a.name.localeCompare(b.name));
   overlay((close) => {
-    const move = async (e) => {
+    const add = async (e) => {
       const id = e.target.value;
       if (!id) return;
       close();
-      const latest = (await db.get('notes', note.id)) || note;
-      await db.put('notes', { ...latest, projectId: id, organizedBy: 'manual' });
-      for (const { board: _, ...i } of await attachmentsOf(latest)) await db.put('images', { ...i, projectId: id, organizedBy: 'manual' });
-      await touchProject(id);
-      toast(`Moved to ${projectsById[id].name}`);
+      await boards.addNote(id, note.id);
+      toast(`Added to ${projects.find((p) => p.id === id).name}`);
       render({ keepScroll: true });
     };
     return h(
@@ -726,8 +618,8 @@ function noteMenu(note, projectsById) {
           h(
             'label',
             { class: 'group-row' },
-            h('span', { class: 'row-name' }, 'Move to'),
-            h('select', { class: 'move', 'aria-label': 'Move to project', onchange: move }, h('option', { value: '' }, 'Choose a project'), others.map((p) => h('option', { value: p.id }, `${categoryById(p.category).emoji} ${p.name}`)))
+            h('span', { class: 'row-name' }, 'Add to'),
+            h('select', { class: 'move', 'aria-label': 'Add to project', onchange: add }, h('option', { value: '' }, 'Choose a project'), others.map((p) => h('option', { value: p.id }, p.name)))
           ),
         actionRow('Delete', async () => {
           if (await askDeleteNote(note)) close();
@@ -737,10 +629,12 @@ function noteMenu(note, projectsById) {
   });
 }
 
+const projectChip = (p) => h('a', { class: 'chip', href: `#/project/${p.id}` }, icon('folder'), h('span', {}, p.name));
+
 /** `dated`: the card says which day it's from; without it, the list has a heading for each day. */
-function noteCard(note, projectsById, imagesById, { showProject = true, dated = false } = {}) {
+function noteCard(note, projectsOf, imagesById, { dated = false } = {}) {
   const attachments = attachmentIds(note).map((id) => imagesById[id]).filter(Boolean);
-  const project = showProject && projectsById[note.projectId];
+  const projects = projectsOf[note.id] || [];
   const name = note.title || 'note';
   return h(
     'article',
@@ -758,13 +652,13 @@ function noteCard(note, projectsById, imagesById, { showProject = true, dated = 
       note.title && h('h3', {}, note.title),
       note.text && h('p', { class: 'note-text' }, note.text)
     ),
-    h('button', { class: 'icon note-more', type: 'button', 'aria-label': `More for ${name}`, 'aria-haspopup': 'dialog', onclick: () => noteMenu(note, projectsById) }, icon('more')),
+    h('button', { class: 'icon note-more', type: 'button', 'aria-label': `More for ${name}`, 'aria-haspopup': 'dialog', onclick: () => noteMenu(note) }, icon('more')),
     attachments.length ? h('div', { class: 'tiles' }, attachments.map((i) => tile(i))) : null,
-    (project || note.tags?.length > 0) &&
+    (projects.length > 0 || note.tags?.length > 0) &&
       h(
         'div',
         { class: 'note-foot' },
-        project && h('a', { class: 'chip', href: `#/project/${project.id}` }, icon('folder'), h('span', {}, project.name)),
+        projects.map(projectChip),
         (note.tags || []).map((t) => h('span', { class: 'tag' }, `#${t}`))
       ),
     savedLabel(note)
@@ -937,10 +831,24 @@ function fitCapture() {
 
 let saving = false; // a double tap must not save twice
 
-const autoTitle = (text) => organizeOffline({ text, projects: [] })[0].title;
+const autoTitle = (text) => organizeOffline({ text })[0].title;
 
 // The app's name as artwork. CSS shows the one that suits the theme.
 const wordmark = () => ['wordmark', 'wordmark-dark'].map((name) => h('img', { class: name, src: `icons/${name}.png`, alt: 'Train of Thought', width: '720', height: '139', decoding: 'sync' }));
+
+// The project a new thought is for, when it was started from a board.
+let captureFor = null;
+const captureTarget = () =>
+  h(
+    'p',
+    { class: 'in-project capture-for', hidden: !captureFor },
+    captureFor && h('span', { class: 'chip' }, icon('folder'), h('span', {}, `For ${captureFor.name}`)),
+    h('button', { class: 'icon', type: 'button', 'aria-label': 'Not for this project', onclick: () => (location.hash = '#/') }, icon('close'))
+  );
+async function setCaptureFor(id) {
+  captureFor = (id && (await db.get('projects', id))) || null;
+  app.querySelector('.capture-for')?.replaceWith(captureTarget());
+}
 
 /** The new thought screen. With a note, the same screen edits it. */
 async function captureView(note) {
@@ -1017,7 +925,9 @@ async function captureView(note) {
       draftTiles.replaceChildren();
       updateSaveButton();
       toast(hasKey() ? 'Saved — sorting it out…' : 'Saved');
-      filed = capture(text, attachments);
+      const target = captureFor;
+      filed = capture(text, attachments, target?.id);
+      if (target) location.hash = `#/project/${target.id}`;
     } catch (e) {
       toast(`Couldn't save: ${e.message || e}`, 4000);
     } finally {
@@ -1076,7 +986,7 @@ async function captureView(note) {
     const latest = (await db.get('notes', id)) || note;
     if (await askDeleteNote(latest)) location.hash = editBack;
   };
-  const project = id && (await db.get('projects', note.projectId));
+  const projects = (id && (await loadAll()).projectsOf[id]) || [];
   if (wide.matches) return pageLayout();
   const thumb = await notesButton();
 
@@ -1097,7 +1007,7 @@ async function captureView(note) {
     h(
       'section',
       { class: 'canvas', 'aria-label': id ? 'Edit note' : 'New note' },
-      project && h('p', { class: 'in-project' }, h('span', { class: 'chip' }, `${categoryById(project.category).emoji} ${project.name}`)),
+      id ? projects.length > 0 && h('p', { class: 'in-project' }, projects.map(projectChip)) : captureTarget(),
       title,
       h('div', { class: 'draft-box' }, textarea, prompt),
       draftTiles,
@@ -1145,9 +1055,9 @@ async function captureView(note) {
       const next = notes.find((n) => n.id === desk.lastNote) || notes[0];
       if (next) location.hash = `#/note/${next.id}`;
     };
-    const more = async () => noteMenu((await db.get('notes', id)) || note, Object.fromEntries((await db.getAll('projects')).map((p) => [p.id, p])));
-    const meta = (n, p) =>
-      h('p', { class: `page-meta kind-${n.kind || 'idea'}` }, h('span', { class: 'dot' }), h('span', {}, `${KIND_LABEL[n.kind] || KIND_LABEL.idea} · ${fmtTime(n.createdAt)}`), p && h('a', { class: 'chip', href: `#/project/${p.id}` }, icon('folder'), h('span', {}, p.name)));
+    const more = async () => noteMenu((await db.get('notes', id)) || note);
+    const meta = (n, on) =>
+      h('p', { class: `page-meta kind-${n.kind || 'idea'}` }, h('span', { class: 'dot' }), h('span', {}, `${KIND_LABEL[n.kind] || KIND_LABEL.idea} · ${fmtTime(n.createdAt)}`), on.map(projectChip));
     const tags = (n) => h('div', { class: 'page-tags' }, (n.tags || []).map((t) => h('span', {}, `#${t}`)));
     if (title) {
       title.addEventListener('keydown', (e) => {
@@ -1160,7 +1070,7 @@ async function captureView(note) {
       'section',
       { class: 'canvas', 'aria-label': id ? 'Edit note' : 'New note', onclick: (e) => e.target === canvas && textarea.focus() },
       title && h('div', { class: 'grows title-box' }, title),
-      id && meta(note, project),
+      id ? meta(note, projects) : captureTarget(),
       h('div', { class: 'grows draft-box' }, textarea, prompt),
       draftTiles,
       id && tags(note)
@@ -1188,8 +1098,8 @@ async function captureView(note) {
     // What another screen or device may have changed since this page was drawn.
     const shape = (n) => JSON.stringify([n.title || '', n.text, attachmentIds(n)]);
     const isOutdated = (n) => shape(n) !== shape(note);
-    const refresh = (n, p) => {
-      canvas.querySelector('.page-meta').replaceWith(meta(n, p));
+    const refresh = (n, on) => {
+      canvas.querySelector('.page-meta').replaceWith(meta(n, on));
       canvas.querySelector('.page-tags').replaceWith(tags(n));
     };
     return Object.assign(screen, { readEdit, isChanged, isOutdated, refresh });
@@ -1224,19 +1134,10 @@ async function saveEdit(id, title, text) {
   for (const i of added) await db.put('images', { ...i, projectId: note.projectId, caption: i.file ? i.caption : newTitle, organizedBy: note.organizedBy });
   for (const x of removed) await deleteImageOnly(x);
   await discardEdit(id);
-  await touchProject(note.projectId);
   toast('Saved');
 }
 
-// The Thoughts screen: every note, newest first, or grouped into projects.
-const notesTabs = (tab) =>
-  h(
-    'div',
-    { class: 'tabs', role: 'tablist' },
-    [['notes', 'All thoughts'], ['projects', 'By project']].map(([id, label]) => h('a', { class: `tab ${id === tab ? 'active' : ''}`, href: `#/${id}`, role: 'tab', 'aria-selected': String(id === tab) }, label))
-  );
-
-// The search field sits below the tabs; matches replace what's under it.
+// The Thoughts screen. The search field is at the top; matches replace what's under it.
 const search = { q: '' };
 
 function searchable(header, above, ...list) {
@@ -1284,18 +1185,17 @@ const KIND_LISTS = { journal: 'Journal', reference: 'References' }; // in the la
 
 /** Every note, or only those of one kind. */
 async function notesView(kind) {
-  const { projects, notes, images } = await loadAll();
-  const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
+  const { notes, images, projectsOf } = await loadAll();
   const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
   const pendingCount = notes.filter((n) => n.projectId === PENDING).length;
   const all = notes.filter((n) => n.projectId !== PENDING && (!kind || n.kind === kind)).sort((a, b) => b.createdAt - a.createdAt);
   return searchable(
     kind ? header(KIND_LISTS[kind], '#/notes') : header('Thoughts', '#/', !wide.matches && accountLink()),
-    [noteTrain(notes), !wide.matches && !kind && notesTabs('notes')],
+    [noteTrain(notes)],
     guestCard(),
-    settings.loaded() && !hasKey() && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Notes are filed by keywords for now. Log in to sort them with AI.' : 'Notes are filed by keywords for now. Connect Claude, ChatGPT or Gemini in Account to sort them with AI.'),
+    settings.loaded() && !hasKey() && h('a', { class: 'banner', href: '#/account' }, aiNeedsLogin() ? 'Log in to have AI tidy your thoughts and connect them to projects.' : 'Connect Claude, ChatGPT or Gemini in Account to have AI tidy your thoughts and connect them to projects.'),
     pendingCount ? h('p', { class: 'muted center' }, `Sorting ${pendingCount} note${pendingCount > 1 ? 's' : ''}…`) : null,
-    all.length ? h('div', {}, byDay(all.slice(0, notesShown), (n) => noteCard(n, byId, imagesById))) : h('p', { class: 'muted center empty' }, kind ? 'Nothing here yet. Thoughts are added here as they are sorted.' : 'Your thoughts will show up here, with the time you said them.'),
+    all.length ? h('div', {}, byDay(all.slice(0, notesShown), (n) => noteCard(n, projectsOf, imagesById))) : h('p', { class: 'muted center empty' }, kind ? 'Nothing here yet. Thoughts are added here as they are sorted.' : 'Your thoughts will show up here, with the time you said them.'),
     all.length > notesShown &&
       h('p', { class: 'center' }, h('button', { class: 'link', onclick: () => {
         notesShown += 50;
@@ -1304,209 +1204,26 @@ async function notesView(kind) {
   );
 }
 
-async function projectsView() {
-  const { projects, notes, images } = await loadAll();
-  const counts = {};
-  for (const n of notes) counts[n.projectId] = (counts[n.projectId] || 0) + 1;
-  const imgCounts = {};
-  const pictures = {};
-  for (const i of images.sort((a, b) => b.createdAt - a.createdAt)) {
-    imgCounts[i.projectId] = (imgCounts[i.projectId] || 0) + 1;
-    if (!i.file) (pictures[i.projectId] ||= []).push(i);
-  }
-
-  const groups = {};
-  for (const c of CATEGORIES) (groups[c.group] ||= []).push(c);
-
-  const sections = Object.entries(groups).map(([group, cats]) => {
-    const blocks = cats
-      .map((c) => {
-        const list = projects.filter((p) => p.category === c.id).sort((a, b) => b.updatedAt - a.updatedAt);
-        if (!list.length) return null;
-        return h(
-          'div',
-          { class: 'cat' },
-          h('h3', { class: 'cat-title' }, `${c.emoji} ${c.label}`),
-          list.map((p) =>
-            h(
-              'a',
-              { class: 'project-card', href: `#/project/${p.id}` },
-              h('div', { class: 'pc-name' }, p.name),
-              p.summary && h('div', { class: 'pc-summary' }, p.summary),
-              pictures[p.id] && h('div', { class: 'pc-pictures' }, pictures[p.id].slice(0, 4).map((i) => h('span', { class: 'tile' }, picture(i)))),
-              h(
-                'div',
-                { class: 'pc-meta' },
-                `${counts[p.id] || 0} note${counts[p.id] === 1 ? '' : 's'}`,
-                imgCounts[p.id] ? ` · ${imgCounts[p.id]} attachment${imgCounts[p.id] === 1 ? '' : 's'}` : '',
-                ` · ${fmtTime(p.updatedAt)}`
-              )
-            )
-          )
-        );
-      })
-      .filter(Boolean);
-    return h('section', {}, h('h2', { class: 'section-title' }, group), blocks.length ? blocks : h('p', { class: 'muted' }, 'Nothing here yet.'));
-  });
-
-  return searchable(
-    header(
-      wide.matches ? 'Projects' : 'Thoughts',
-      '#/',
-      h(
-        'button',
-        {
-          class: 'icon',
-          'aria-label': 'New project',
-          onclick: async () => {
-            const name = prompt('Project name');
-            if (!name?.trim()) return;
-            const p = { id: db.uid(), name: name.trim(), category: 'other-project', summary: '', createdAt: Date.now(), updatedAt: Date.now() };
-            await db.put('projects', p);
-            location.hash = `#/project/${p.id}`;
-          },
-        },
-        icon('plus')
-      ),
-      !wide.matches && accountLink()
-    ),
-    [noteTrain(notes), !wide.matches && notesTabs('projects')],
-    projects.length ? sections : h('p', { class: 'muted center empty' }, 'Projects appear here as you talk. Try: “For the living room, a sage green accent wall with a walnut shelf.”')
-  );
-}
-
-async function projectView(id, tab = 'notes') {
-  const project = await db.get('projects', id);
-  if (!project) return h('main', { class: 'view' }, header('Not found', '#/projects'), h('p', {}, h('a', { href: '#/projects' }, 'Back to projects')));
-  const [notes, allImages, allProjects] = await Promise.all([db.byProject('notes', id), db.getAll('images'), db.getAll('projects')]);
-  const images = allImages.filter((i) => i.projectId === id);
-  const byId = Object.fromEntries(allProjects.map((p) => [p.id, p]));
-  const imagesById = Object.fromEntries(allImages.map((i) => [i.id, i]));
-  const boardNotes = notes.filter((n) => !(n.wordless && attachmentIds(n).some((x) => imagesById[x]?.projectId === id))); // their pictures are already on the board
-  const cat = categoryById(project.category);
-
-  const catSelect = h(
-    'select',
-    {
-      class: 'cat-select',
-      'aria-label': 'Category',
-      onchange: async (e) => {
-        await db.put('projects', { ...project, category: e.target.value, updatedAt: Date.now() });
-        render();
-      },
-    },
-    CATEGORIES.map((c) => h('option', { value: c.id, selected: c.id === project.category }, `${c.emoji} ${c.label}`))
-  );
-
-  const tabs = h(
-    'div',
-    { class: 'tabs', role: 'tablist' },
-    ['notes', 'board'].map((t) =>
-      h('a', { class: `tab ${t === tab ? 'active' : ''}`, href: `#/project/${id}/${t}`, role: 'tab' }, t === 'notes' ? `Notes (${notes.length})` : `Board (${boardNotes.length + images.length})`)
-    )
-  );
-
-  const addNote = async () => {
-    const text = prompt('Add a note to this project');
-    if (!text?.trim()) return;
-    await db.put('notes', { id: db.uid(), projectId: id, title: '', text: text.trim(), raw: text.trim(), kind: 'idea', tags: [], createdAt: Date.now(), organizedBy: 'manual' });
-    await touchProject(id);
-    render();
-  };
-
-  const showBoard = async (message) => {
-    await touchProject(id);
-    toast(message);
-    location.hash = `#/project/${id}/board`;
-    render();
-  };
-  const uploadFiles = async () => {
-    const n = await addFiles(await pickFiles(), id, { organizedBy: 'manual' });
-    if (n) await showBoard(`Added ${n} file${n > 1 ? 's' : ''} to the board`);
-  };
-  const addDrawing = async () => {
-    if (await newDrawing(id, `project:${id}`, { organizedBy: 'manual' })) await showBoard('Drawing added to the board');
-  };
-
-  // On a laptop the board opens on the right, and the notes stay in the list.
-  const board = tab === 'board' && boardView(project, boardNotes, images);
-  const body =
-    board && !wide.matches
-      ? board
-      : h(
-          'div',
-          {},
-          notes.length
-            ? byDay(notes.sort((a, b) => b.createdAt - a.createdAt), (n) => noteCard(n, byId, imagesById, { showProject: false }))
-            : h('p', { class: 'muted center empty' }, 'No notes yet.')
-        );
-
-  const view = h(
-    'main',
-    { class: `view project ${tab === 'board' ? 'wide' : ''}` },
-    h(
-      'header',
-      { class: 'top' },
-      h('a', { class: 'icon', href: '#/projects', 'aria-label': 'Back' }, icon('back')),
-      h(
-        'h1',
-        {
-          class: 'editable',
-          title: 'Tap to rename',
-          onclick: async () => {
-            const name = prompt('Rename project', project.name);
-            if (!name?.trim()) return;
-            await db.put('projects', { ...project, name: name.trim() });
-            render();
-          },
-        },
-        `${cat.emoji} ${project.name}`
-      ),
-      h(
-        'div',
-        { class: 'top-actions' },
-        h(
-          'button',
-          {
-            class: 'icon danger',
-            'aria-label': 'Delete project',
-            onclick: async () => {
-              if (!(await ask(`Delete “${project.name}”?`, 'Delete', { detail: `Its ${notes.length} note${notes.length === 1 ? '' : 's'} and ${images.length} attachment${images.length === 1 ? '' : 's'} are deleted too.` }))) return;
-              await deleteProject(id);
-              toast('Project deleted');
-              location.hash = '#/projects';
-            },
-          },
-          icon('trash')
-        )
-      )
-    ),
-    h('div', { class: 'project-head' }, catSelect, project.summary && h('p', { class: 'summary' }, project.summary)),
-    h('div', { class: 'row project-actions' }, h('button', { class: 'secondary', onclick: addNote }, icon('plus'), 'Note'), h('button', { class: 'secondary', onclick: uploadFiles }, icon('file'), 'Files'), h('button', { class: 'secondary', onclick: addDrawing }, icon('draw'), 'Draw')),
-    tabs,
-    body
-  );
-  return Object.assign(view, { board: wide.matches && board && h('main', { class: 'view board-page' }, h('h1', {}, project.name), board) });
-}
-
 // ---------- whiteboard ----------
 
 const CARD_W = 160;
 const GAP = 16;
 
-function boardView(project, notes, images) {
+/** Cards placed freely. `pos` (record id → { x, y }) belongs to the board; older cards have a place of their own. */
+function boardView({ notes, images, pos, save, open }) {
+  const placeOf = (rec) => pos[rec.id] || (pos.tidy ? null : rec.board);
   const items = [
     ...images.map((i) => ({ type: 'image', rec: i })),
     ...notes.map((n) => ({ type: 'note', rec: n })),
   ].sort((a, b) => a.rec.createdAt - b.rec.createdAt);
 
   // Auto-place anything that hasn't been dragged yet in a grid below the placed ones.
-  const placed = items.filter((it) => it.rec.board);
-  let y0 = placed.reduce((m, it) => Math.max(m, it.rec.board.y + 220), GAP);
+  const placed = items.filter((it) => placeOf(it.rec));
+  let y0 = placed.reduce((m, it) => Math.max(m, placeOf(it.rec).y + 220), GAP);
   let col = 0;
   const cols = Math.max(2, Math.floor((Math.min(wide.matches ? window.innerWidth * 0.55 - 90 : window.innerWidth, 900) - GAP) / (CARD_W + GAP)));
   for (const it of items) {
-    if (it.rec.board) continue;
+    if (placeOf(it.rec)) continue;
     it.pos = { x: GAP + col * (CARD_W + GAP), y: y0 };
     col++;
     if (col >= cols) {
@@ -1515,28 +1232,24 @@ function boardView(project, notes, images) {
     }
   }
 
-  const height = Math.max(900, ...items.map((it) => (it.rec.board || it.pos).y + 400));
+  const height = Math.max(900, ...items.map((it) => (placeOf(it.rec) || it.pos).y + 400));
   const canvas = h('div', { class: 'board-canvas', style: { height: `${height}px` } });
   const board = h('div', { class: 'board' }, canvas);
 
   for (const it of items) {
-    const pos = it.rec.board || it.pos;
-    const store = it.type === 'image' ? 'images' : 'notes';
+    const place = placeOf(it.rec) || it.pos;
     const card =
       it.type === 'image'
         ? h('div', { class: 'card card-image' }, it.rec.file ? h('div', { class: 'card-file' }, '📄') : picture(it.rec, { alt: imgLabel(it.rec), draggable: false }), (it.rec.caption || it.rec.file) && h('div', { class: 'card-caption' }, imgLabel(it.rec)))
         : h('div', { class: `card card-note kind-${it.rec.kind || 'idea'}` }, it.rec.title && h('strong', {}, it.rec.title), h('div', { class: 'card-text' }, it.rec.text));
-    card.style.left = `${pos.x}px`;
-    card.style.top = `${pos.y}px`;
+    card.style.left = `${place.x}px`;
+    card.style.top = `${place.y}px`;
     card.append(h('time', { class: 'card-time' }, fmtTime(it.rec.createdAt)));
-    makeDraggable(card, async (x, y) => {
-      it.rec.board = { x, y };
-      await db.put(store, it.rec);
-    }, () => (it.type === 'image' ? openImage(it.rec) : (location.hash = `#/note/${it.rec.id}`)));
+    makeDraggable(card, (x, y) => save((all) => (all[it.rec.id] = { x, y })), () => (it.type === 'image' ? openImage(it.rec) : open(it.rec.id)));
     canvas.append(card);
   }
 
-  if (!items.length) canvas.append(h('p', { class: 'muted center empty' }, 'Add notes, files or drawings and arrange them here.'));
+  if (!items.length) canvas.append(h('p', { class: 'muted center empty' }, 'Thoughts and pictures on this board can be arranged here.'));
 
   return h(
     'div',
@@ -1549,13 +1262,12 @@ function boardView(project, notes, images) {
         'button',
         {
           class: 'link',
-          onclick: async () => {
-            for (const it of items) {
-              delete it.rec.board;
-              await db.put(it.type === 'image' ? 'images' : 'notes', it.rec);
-            }
-            render();
-          },
+          type: 'button',
+          onclick: () =>
+            save((all) => {
+              for (const id of Object.keys(all)) delete all[id];
+              all.tidy = true;
+            }, true),
         },
         'Tidy up'
       )
@@ -1590,12 +1302,6 @@ function makeDraggable(el, onDrop, onTap) {
   };
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);
-}
-
-function overlay(content) {
-  const close = () => wrap.remove();
-  const wrap = h('div', { class: 'overlay', onclick: (e) => e.target === wrap && close() }, h('div', { class: 'sheet' }, h('button', { class: 'icon close', 'aria-label': 'Close', onclick: close }, '✕'), content(close)));
-  document.body.append(wrap);
 }
 
 function openImage(image) {
@@ -1668,30 +1374,29 @@ function searchInto(results) {
   return async (q) => {
     const mine = ++runId;
     if (!q.trim()) return results.replaceChildren();
-    const { projects, notes, images } = await loadAll();
+    const { projects, notes, images, projectsOf } = await loadAll();
     if (mine !== runId) return;
-    const byId = Object.fromEntries(projects.map((p) => [p.id, p]));
     const imagesById = Object.fromEntries(images.map((i) => [i.id, i]));
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     results.replaceChildren();
     const match = (s) => terms.every((t) => s.toLowerCase().includes(t));
-    const ps = projects.filter((p) => match(`${p.name} ${p.summary} ${categoryById(p.category).label}`));
+    const ps = projects.filter((p) => match(`${p.name} ${p.description || p.summary || ''} ${boards.typeOf(p).label}`));
     const ns = notes
-      .filter((n) => n.projectId !== PENDING && match(`${n.title || ''} ${n.text} ${(n.tags || []).join(' ')} ${byId[n.projectId]?.name || ''}`))
+      .filter((n) => n.projectId !== PENDING && match(`${n.title || ''} ${n.text} ${(n.tags || []).join(' ')} ${(projectsOf[n.id] || []).map((p) => p.name).join(' ')}`))
       .sort((a, b) => b.createdAt - a.createdAt);
     const is = images.filter((i) => !sync.isLocalOnly(i) && match(`${imgLabel(i)} ${i.description || ''} ${(i.drawing?.items || []).map((d) => d.text || '').join(' ')}`));
     if (!ps.length && !ns.length && !is.length) return results.append(h('p', { class: 'muted center' }, 'No matches.'));
     if (ps.length)
       results.append(
         h('h2', { class: 'section-title' }, 'Projects'),
-        ...ps.map((p) => h('a', { class: 'project-card', href: `#/project/${p.id}` }, h('div', { class: 'pc-name' }, `${categoryById(p.category).emoji} ${p.name}`), p.summary && h('div', { class: 'pc-summary' }, p.summary)))
+        ...ps.map((p) => h('a', { class: 'project-card', href: `#/project/${p.id}` }, h('div', { class: 'pc-name' }, p.name), (p.description || p.summary) && h('div', { class: 'pc-summary' }, p.description || p.summary)))
       );
     if (is.length)
       results.append(
         h('h2', { class: 'section-title' }, 'Pictures, drawings and files'),
         h('div', { class: 'tiles' }, is.map((i) => tile(i)))
       );
-    if (ns.length) results.append(h('h2', { class: 'section-title' }, `Thoughts (${ns.length})`), ...ns.map((n) => noteCard(n, byId, imagesById, { dated: true })));
+    if (ns.length) results.append(h('h2', { class: 'section-title' }, `Thoughts (${ns.length})`), ...ns.map((n) => noteCard(n, projectsOf, imagesById, { dated: true })));
   };
 }
 
@@ -1790,7 +1495,7 @@ function guestAI() {
       actionRow(hasKey() ? 'Log in to change AI settings' : 'Log in to sort with AI', logIn),
       anyKey && actionRow('Remove AI key', removeKeys, true)
     ),
-    !hasKey() && h('p', { class: 'group-note' }, 'With a free account, Claude, ChatGPT or Gemini can sort your thoughts into projects, using your own API key.'),
+    !hasKey() && h('p', { class: 'group-note' }, 'With a free account, Claude, ChatGPT or Gemini can tidy your thoughts and connect them to your projects, using your own API key.'),
   ];
 }
 
@@ -2096,7 +1801,7 @@ async function accountView() {
         if (!(await ask('Really delete everything?', 'Delete everything', { detail: 'This cannot be undone.' }))) return;
         if (cloud) {
           // Tombstones, so the deletes sync to the cloud and other devices.
-          for (const store of ['projects', 'notes', 'images']) for (const r of await db.getAll(store)) await db.remove(store, r.id);
+          for (const store of db.STORES) for (const r of await db.getAll(store)) await db.remove(store, r.id);
         } else await db.clearAll();
         toast('Everything deleted');
         render();
@@ -2462,6 +2167,18 @@ let accountBack = '#/'; // Account opens from several screens; go back to the ri
 const onEditPrefs = () => location.hash === EDIT_PREFS;
 const onAccountScreen = () => /^#\/(account|settings)/.test(location.hash);
 let renderToken = 0;
+const screens = projectScreens({ accountLink, addFiles, boardView, imgLabel, newDrawing, openFile, openImage, pickFiles, picture, wordmark, render: () => render() });
+
+// The bar at the bottom of the phone's lists.
+const navBar = (here) =>
+  h(
+    'nav',
+    { class: 'nav-bar', 'aria-label': 'Main' },
+    h('a', { href: '#/notes', 'aria-current': here === 'notes' && 'page' }, icon('list'), 'Thoughts'),
+    h('a', { class: 'nav-mic', href: '#/', 'aria-label': 'New thought' }, icon('mic')),
+    h('a', { href: '#/projects', 'aria-current': here === 'projects' && 'page' }, icon('folder'), 'Projects')
+  );
+
 async function render({ keepScroll = false, scrollTo } = {}) {
   if (wide.matches) return renderDesk();
   const token = ++renderToken;
@@ -2472,9 +2189,9 @@ async function render({ keepScroll = false, scrollTo } = {}) {
   } else if (route === 'kind' && KIND_LISTS[id]) {
     view = await notesView(id);
   } else if (route === 'projects') {
-    view = await projectsView();
+    view = id === 'new' ? await screens.start() : await screens.gallery();
   } else if (route === 'project' && id) {
-    view = await projectView(id, tab || 'notes');
+    view = await screens.board(id, tab);
   } else if (route === 'search') {
     // Old address of the search screen, now part of the list.
     view = await notesView();
@@ -2488,6 +2205,7 @@ async function render({ keepScroll = false, scrollTo } = {}) {
   } else {
     // Rebuilding the screen would interrupt typing or recording.
     const noteId = (route === 'note' && id) || '';
+    await setCaptureFor(route === 'for' && id);
     if (app.querySelector('.capture')?.dataset.note === noteId) return refreshCapture();
     const note = noteId && (await db.get('notes', noteId));
     if (noteId && !note) {
@@ -2502,8 +2220,8 @@ async function render({ keepScroll = false, scrollTo } = {}) {
   document.body.classList.toggle('camera', capturing);
   // The Edit preferences page previews a theme before it is saved.
   window.theme.apply(route === 'account' && id === 'edit' && settingsDraft ? settingsDraft.draft.theme : undefined);
-  const newNote = ['notes', 'kind', 'projects', 'project', 'search'].includes(route) && h('a', { class: 'new-note', href: '#/', 'aria-label': 'New note' }, icon('plus'));
-  app.replaceChildren(...[view, newNote].filter(Boolean));
+  const nav = (['notes', 'kind', 'search'].includes(route) || (route === 'projects' && !id)) && navBar(route === 'projects' ? 'projects' : 'notes');
+  app.replaceChildren(...[view, nav].filter(Boolean));
   // The account may have loaded while this screen was being built.
   app.querySelector('.account-link')?.replaceWith(accountLink());
   refreshSaveStatus();
@@ -2515,20 +2233,20 @@ async function render({ keepScroll = false, scrollTo } = {}) {
 
 // The list and the page are drawn separately, so opening a note leaves the list
 // where it is, and choosing another list leaves the page (and a recording) alone.
-// `list` is an address; `page` is 'new', 'note/<id>', 'board/<project>' or an address.
+// `list` is an address; `page` is 'new', 'note/<id>' or an address. Project pages take
+// the list's place as well.
 const desk = { list: '#/notes', page: '', lastNote: '', drawnList: '', redraw: false, listRun: 0, pageRun: 0, sideRun: 0 };
 
 function readDeskAddress() {
-  const [, route, id, tab] = (location.hash || '#/').split('/');
-  const list = { notes: '#/notes', search: '#/notes', projects: '#/projects', kind: KIND_LISTS[id] ? `#/kind/${id}` : '#/notes', project: id ? `#/project/${id}` : '#/projects' }[route];
+  const [, route, id] = (location.hash || '#/').split('/');
+  const list = { notes: '#/notes', search: '#/notes', kind: KIND_LISTS[id] ? `#/kind/${id}` : '#/notes' }[route];
   if (list && list !== desk.list) {
     desk.list = list;
     search.q = '';
   }
-  if (route === 'project' && tab === 'board') desk.page = `board/${id}`;
-  else if (list) desk.page = /^(new|note\/)/.test(desk.page) ? desk.page : 'new';
+  if (list) desk.page = /^(new|note\/)/.test(desk.page) ? desk.page : 'new';
   else if (route === 'note' && id) desk.page = `note/${id}`;
-  else desk.page = ['account', 'settings', 'verify', 'reset'].includes(route) ? location.hash : 'new';
+  else desk.page = ['projects', 'project', 'account', 'settings', 'verify', 'reset'].includes(route) ? location.hash : 'new';
   if (route === 'note') desk.lastNote = id;
 }
 
@@ -2537,8 +2255,9 @@ function goDesk() {
   const { list, page } = desk;
   readDeskAddress();
   if (rec.on && desk.page !== page) stopListening();
-  const board = /^board/;
-  if (desk.list !== list || board.test(desk.page) !== board.test(page) || !app.querySelector('.desk')) return renderDesk();
+  if (desk.list !== list || !app.querySelector('.desk')) return renderDesk();
+  // Projects can change what the list and sidebar say.
+  if (/^#\/project/.test(page)) Promise.all([drawSide(), drawList()]).then(markOpen);
   return drawPage().then(markOpen);
 }
 
@@ -2557,9 +2276,12 @@ async function renderDesk() {
 
 function markOpen() {
   const id = desk.page.startsWith('note/') ? desk.page.slice(5) : '';
+  const project = /^#\/project/.test(desk.page);
+  app.querySelector('.desk')?.classList.toggle('solo', project);
+  const place = /^#\/(account|settings)/.test(desk.page) ? '#/account' : project ? desk.page.split('/').slice(0, desk.page.startsWith('#/projects') ? 2 : 3).join('/') : desk.list;
   app.querySelectorAll('.desk-list .note').forEach((el) => el.classList.toggle('open', el.dataset.id === id));
   app.querySelectorAll('.desk-side a[href]').forEach((el) => {
-    const here = el.getAttribute('href') === (/^#\/(account|settings)/.test(desk.page) ? '#/account' : desk.list);
+    const here = el.getAttribute('href') === place || (project && el.getAttribute('href') === '#/projects');
     if (here) el.setAttribute('aria-current', 'page');
     else el.removeAttribute('aria-current');
   });
@@ -2567,13 +2289,13 @@ function markOpen() {
 
 async function drawSide() {
   const mine = ++desk.sideRun;
-  const { projects, notes } = await loadAll();
+  const { projects, notes, projectsOf } = await loadAll();
   const pane = app.querySelector('.desk-side');
   if (mine !== desk.sideRun || !pane) return;
   // A project's dot has the color of the kind of note it mostly holds.
   const mainKind = (id) => {
     const counts = {};
-    for (const n of notes) if (n.projectId === id) counts[n.kind || 'idea'] = (counts[n.kind || 'idea'] || 0) + 1;
+    for (const n of notes) if (projectsOf[n.id]?.some((p) => p.id === id)) counts[n.kind || 'idea'] = (counts[n.kind || 'idea'] || 0) + 1;
     return Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0] || 'idea';
   };
   const writeNew = () => {
@@ -2590,7 +2312,7 @@ async function drawSide() {
       'div',
       { class: 'side-projects' },
       projects.length > 0 && h('h2', {}, 'Projects'),
-      projects.sort((a, b) => b.updatedAt - a.updatedAt).map((p) => h('a', { class: `side-project kind-${mainKind(p.id)}`, href: `#/project/${p.id}`, title: p.name }, h('span', { class: 'dot' }), h('span', {}, p.name)))
+      projects.filter((p) => p.status !== 'done').sort((a, b) => b.updatedAt - a.updatedAt).map((p) => h('a', { class: `side-project kind-${mainKind(p.id)}`, href: `#/project/${p.id}`, title: p.name }, h('span', { class: 'dot' }), h('span', {}, p.name)))
     ),
     h('div', { class: 'side-foot' }, accountLink(), link('#/account', 'gear', 'Settings'))
   );
@@ -2601,7 +2323,7 @@ async function drawList() {
   const mine = ++desk.listRun;
   const address = desk.list;
   const [, route, id] = address.split('/');
-  const view = route === 'projects' ? await projectsView() : route === 'project' ? await projectView(id, desk.page === `board/${id}` ? 'board' : 'notes') : await notesView(route === 'kind' ? id : undefined);
+  const view = await notesView(route === 'kind' ? id : undefined);
   await view.ready;
   const pane = app.querySelector('.desk-list');
   if (mine !== desk.listRun || !pane) return;
@@ -2615,10 +2337,6 @@ async function drawList() {
     const input = pane.querySelector('.search-box input');
     input.focus({ preventScroll: true });
     input.setSelectionRange(typing.selectionStart, typing.selectionEnd);
-  }
-  if (view.board && desk.page === `board/${id}`) {
-    desk.pageRun++;
-    showPage(view.board);
   }
 }
 
@@ -2636,13 +2354,13 @@ function showPage(view) {
 async function drawPage() {
   const mine = ++desk.pageRun;
   const { page } = desk;
-  if (page.startsWith('board/')) return; // comes with its project, in drawList()
-  const [, route, id] = page.split('/');
+  const [, route, id, tab] = page.split('/');
   if (page.startsWith('#')) {
-    const view = route === 'verify' ? await verifyView(id) : route === 'reset' ? resetView(id) : id === 'edit' ? editPreferencesView() : await accountView();
+    const view = route === 'projects' ? (id === 'new' ? await screens.start() : await screens.gallery()) : route === 'project' ? await screens.board(id, tab) : route === 'verify' ? await verifyView(id) : route === 'reset' ? resetView(id) : id === 'edit' ? editPreferencesView() : await accountView();
     if (mine === desk.pageRun) showPage(view);
     return;
   }
+  await setCaptureFor(location.hash.startsWith('#/for/') && location.hash.split('/')[2]);
   const noteId = page.startsWith('note/') ? page.slice(5) : '';
   const note = noteId && (await db.get('notes', noteId));
   if (mine !== desk.pageRun) return;
@@ -2658,7 +2376,7 @@ async function drawPage() {
     // Redrawing would interrupt typing or recording.
     const busy = rec.on || document.activeElement?.matches('.page textarea') || (noteId && shown.isChanged());
     if (!noteId || busy || !shown.isOutdated(note)) {
-      if (noteId) shown.refresh(note, await db.get('projects', note.projectId));
+      if (noteId) shown.refresh(note, (await loadAll()).projectsOf[noteId] || []);
       await showDrafts();
       return;
     }
@@ -2677,15 +2395,15 @@ window.visualViewport?.addEventListener('scroll', fitCapture);
 const scrolls = {}; // list address → scroll position
 window.addEventListener('hashchange', (e) => {
   const from = new URL(e.oldURL).hash;
-  const list = /^#\/(notes|kind|project|search)/;
+  const list = /^#\/(notes|kind|project|search)/; // also #/projects
   if (list.test(from)) scrolls[from] = window.scrollY;
   if (/^#\/account/.test(location.hash) && !/^#\/account/.test(from)) accountBack = list.test(from) || /^#\/note\//.test(from) ? from : '#/';
   if (/^#\/note\//.test(location.hash) && list.test(from)) editBack = from;
   if (wide.matches) return goDesk();
   if (/^(#\/?)?$/.test(from)) search.q = '';
   if (rec.on) stopListening();
-  // Back from editing: the list is where you left it.
-  render({ scrollTo: /^#\/note\//.test(from) ? scrolls[location.hash] : undefined });
+  // Back from editing, or from a board to the gallery: the list is where you left it.
+  render({ scrollTo: /^#\/note\//.test(from) || (location.hash === '#/projects' && /^#\/project\//.test(from)) ? scrolls[location.hash] : list.test(location.hash) && location.hash.split('/')[2] !== from.split('/')[2] ? 0 : undefined });
 });
 
 // Turning an iPad or resizing the window: draw the other layout. Unsaved words are kept.
@@ -2695,6 +2413,8 @@ wide.addEventListener('change', () => {
   app.replaceChildren();
   render();
 });
+
+addEventListener('ic-blocked', () => app.replaceChildren(h('main', { class: 'view' }, h('p', { class: 'center empty' }, 'Train of Thought was updated. Close its other tabs, then open this one again.'))));
 
 render();
 resumePending();
@@ -2733,7 +2453,7 @@ addEventListener('online', refreshSaveStatus);
 addEventListener('offline', refreshSaveStatus);
 sync.onSynced(() => {
   const el = document.activeElement;
-  if (el?.matches('input, textarea') && !el.classList.contains('draft')) return;
+  if ((el?.matches('input, textarea') && !el.classList.contains('draft')) || el?.isContentEditable || document.querySelector('.moving')) return;
   if (onEditPrefs()) return;
   render();
 });

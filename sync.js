@@ -8,7 +8,10 @@
 
 import * as db from './db.js';
 
-const STORES = ['projects', 'notes', 'images'];
+const { STORES } = db;
+// The server only sends boards and suggestions to an app that knows them. An app
+// updated from before asks for everything once, to get what it was not sent.
+const FORMAT = '2';
 // Raw captures still being sorted (__pending) and attachments not saved yet (__draft, __edit:…).
 // Uploaded once they belong to a real project.
 export const isLocalOnly = (r) => String(r.projectId).startsWith('__');
@@ -190,9 +193,13 @@ export async function restoreImage({ id, blobAt }) {
 }
 
 async function pull(onApplied) {
+  if (localStorage.getItem('ic.sync.format') !== FORMAT) {
+    localStorage.removeItem('ic.sync.cursor');
+    localStorage.setItem('ic.sync.format', FORMAT);
+  }
   let cursor = Number(localStorage.getItem('ic.sync.cursor')) || 0;
   for (;;) {
-    const { changes, cursor: next, more } = await api('GET', `/sync/pull?since=${cursor}`);
+    const { changes, cursor: next, more } = await api('GET', `/sync/pull?since=${cursor}&format=${FORMAT}`);
     for (const c of changes) {
       const wrote = await db.change(c.store, c.id, (local) => {
         if (local?._dirty && local.updatedAt > c.updatedAt) return null; // our newer edit uploads next time

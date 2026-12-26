@@ -10,17 +10,16 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
 - **Sorts itself.** Connect the AI of your choice in Account: **Claude**, **ChatGPT** or **Gemini**, with your own API key, and pick the model. Each note goes to that model, which:
   - splits a ramble into separate ideas when they're unrelated,
   - removes the "um"s and fixes mis-heard words without adding anything,
-  - files each idea under an existing project, or starts a new one in the right category,
-  - keeps a short running summary on each project.
+  - suggests it to the projects it might suit. Nothing is added to a project until you say so.
+- **Projects.** Start a post, a video, an app, something physical or an open canvas by describing the idea. The app finds your past thoughts that fit and says why. Each project is a board of sections (inspiration, storyboard, script, specifications and so on) you can add, rename, move and remove, with an Outline or Draft view of the same content. A thought can be on several boards, and changing or deleting a board never changes your thoughts.
 - **Camera-style capture.** The main screen is laid out like the iPhone camera: a blank canvas to talk or type on, a red record button, your latest note at the bottom left (tap it for all notes) and your account at the top right.
 - **Take your time.** Stopping a recording doesn't save it. Record again, type or attach more, then tap *Save note*. Tap any saved note to edit it on the same screen.
-- **Attachments.** Tap **＋** on the capture screen to take a photo, upload files (pictures, PDFs and so on, up to 8 MB each) or draw. They stay with the note and also appear on the project's **Board**, a whiteboard where notes, pictures and files are cards you drag around. The AI looks at pictures and drawings to decide where the note belongs. You can also add files and drawings from inside a project.
-- **Categories.** Project ideas: interior design, vibe-coding games, websites, apps, AI videos, singing recordings, photography, other. Life projects: wedding planning, reading list, travel, health, home & errands, other. You can change a project's category, rename it or create one by hand.
+- **Attachments.** Tap **＋** on the capture screen to take a photo, upload files (pictures, PDFs and so on, up to 8 MB each) or draw. They stay with the note. You can also add pictures, files, drawings, links and written cards straight to a project's board.
 - **Draw.** A simple drawing pad with a pencil, squares, rectangles, circles, lines, arrows and text, for sketches and wireframes. Tap a drawing and choose *Edit drawing* to change it later.
-- **Find it later.** The **Thoughts** screen lists every note, or groups them by project. Projects are grouped by category. Search covers every note, tag, project, picture and file name.
-- **Timestamps and delete.** Every note and image shows when you captured it, and each one can be deleted. So can whole projects, or everything at once from Account. Notes can also be moved to another project.
+- **Find it later.** The **Thoughts** screen lists every note. Search covers every note, tag, project, picture and file name.
+- **Timestamps and delete.** Every note and image shows when you captured it, and each one can be deleted. So can whole projects, or everything at once from Account. Deleting a project keeps its thoughts.
 - **Shows where notes are saved.** The main screen says whether you're signed in, and every note is marked as on this device, waiting to upload, or in your account.
-- **Works offline.** With no signal or no key, notes are filed by keywords. Use Account › *Re-sort* later to sort them properly.
+- **Works offline.** With no signal or no key, notes are saved as they are and matched to projects by shared words. Use Account › *Re-sort* later to sort them properly.
 
 ## Accounts and where notes are stored
 
@@ -52,8 +51,10 @@ For ChatGPT and Gemini you can also type a model ID. Every provider gets the sam
 | `sketch.js` | The drawing pad |
 | `avatar.js` | The profile photo, or one of nine little trains (`icons/train-*.png`) |
 | `train.js` | The logo, and the pixel train on the Thoughts screen |
-| `app.js` | Screens: capture, projects, project notes and board, search, account and settings |
-| `ai.js` | Categories, the Claude / ChatGPT / Gemini calls that sort notes, and the offline keyword sorter |
+| `app.js` | Screens: capture, thoughts, search, account and settings |
+| `projects.js`, `board.js`, `related.js` | Projects: the screens, the data behind the boards, and finding related thoughts |
+| `richtext.js`, `sortable.js`, `dialog.js`, `ui.js` | Shared pieces: formatted text, reordering, questions, sheets and icons |
+| `ai.js` | The Claude / ChatGPT / Gemini calls that sort notes and find related ones |
 | `db.js` | IndexedDB storage, change tracking for sync, export and import |
 | `sync.js` | Accounts and Train of Thought cloud sync |
 | `privacy.html`, `terms.html` | Privacy policy and terms |

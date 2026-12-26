@@ -150,6 +150,27 @@ test('sync between two devices, with images, deletes and last-write-wins', async
   assert.equal((await client()('GET', '/api/sync/pull?since=0')).status, 401, 'signed-out request refused');
 });
 
+test('project boards and suggestions sync, and older apps are not sent them', async () => {
+  const phone = client();
+  const laptop = client();
+  const other = client();
+  await phone('POST', '/api/signup', { email: 'boards@example.com', password: 'correct horse battery' });
+  await laptop('POST', '/api/login', { email: 'boards@example.com', password: 'correct horse battery' });
+  await other('POST', '/api/signup', { email: 'other-boards@example.com', password: 'correct horse battery' });
+  const changes = [
+    { store: 'projects', id: 'p1', updatedAt: 10, data: { id: 'p1', name: 'France', type: 'video' } },
+    { store: 'modules', id: 'p1:refs', updatedAt: 10, data: { id: 'p1:refs', projectId: 'p1', content: { items: [{ id: 'x', type: 'note', noteId: 'n1' }] } } },
+    { store: 'suggestions', id: 'p1:n1', updatedAt: 10, data: { id: 'p1:n1', projectId: 'p1', noteId: 'n1', state: 'dismissed' } },
+  ];
+  assert.equal((await phone('POST', '/api/sync/push', { changes })).status, 200);
+  const stores = (r) => r.body.changes.map((c) => c.store).sort();
+  assert.deepEqual(stores(await laptop('GET', '/api/sync/pull?since=0&format=2')), ['modules', 'projects', 'suggestions']);
+  assert.deepEqual(stores(await laptop('GET', '/api/sync/pull?since=0')), ['projects']);
+  assert.deepEqual(stores(await other('GET', '/api/sync/pull?since=0&format=2')), []);
+  assert.equal((await client()('GET', '/api/sync/pull?since=0&format=2')).status, 401);
+  assert.equal((await phone('POST', '/api/sync/push', { changes: [{ store: 'users', id: 'x', updatedAt: 1, data: {} }] })).body.applied?.length || 0, 0);
+});
+
 test('forgot password does not reveal accounts, reset signs out other devices', async () => {
   const a = client();
   const b = client();

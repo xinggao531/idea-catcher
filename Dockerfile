@@ -9,7 +9,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY server/package.json server/package.json
 COPY server/src server/src
-COPY index.html app.js db.js ai.js sync.js settings.js sketch.js avatar.js train.js theme.js dialog.js sw.js styles.css manifest.webmanifest privacy.html terms.html public/
+COPY index.html app.js db.js ai.js sync.js settings.js sketch.js avatar.js train.js theme.js dialog.js ui.js board.js projects.js related.js richtext.js sortable.js sw.js styles.css manifest.webmanifest privacy.html terms.html public/
 COPY icons public/icons
 COPY vendor public/vendor
 
