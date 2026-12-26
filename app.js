@@ -1215,106 +1215,6 @@ async function notesView() {
   );
 }
 
-// ---------- whiteboard ----------
-
-const CARD_W = 160;
-const GAP = 16;
-
-/** Cards placed freely. `pos` (record id → { x, y }) belongs to the board; older cards have a place of their own. */
-function boardView({ notes, images, pos, save, open }) {
-  const placeOf = (rec) => pos[rec.id] || (pos.tidy ? null : rec.board);
-  const items = [
-    ...images.map((i) => ({ type: 'image', rec: i })),
-    ...notes.map((n) => ({ type: 'note', rec: n })),
-  ].sort((a, b) => a.rec.createdAt - b.rec.createdAt);
-
-  // Auto-place anything that hasn't been dragged yet in a grid below the placed ones.
-  const placed = items.filter((it) => placeOf(it.rec));
-  let y0 = placed.reduce((m, it) => Math.max(m, placeOf(it.rec).y + 220), GAP);
-  let col = 0;
-  const cols = Math.max(2, Math.floor((Math.min(wide.matches ? window.innerWidth * 0.55 - 90 : window.innerWidth, 900) - GAP) / (CARD_W + GAP)));
-  for (const it of items) {
-    if (placeOf(it.rec)) continue;
-    it.pos = { x: GAP + col * (CARD_W + GAP), y: y0 };
-    col++;
-    if (col >= cols) {
-      col = 0;
-      y0 += 220;
-    }
-  }
-
-  const height = Math.max(900, ...items.map((it) => (placeOf(it.rec) || it.pos).y + 400));
-  const canvas = h('div', { class: 'board-canvas', style: { height: `${height}px` } });
-  const board = h('div', { class: 'board' }, canvas);
-
-  for (const it of items) {
-    const place = placeOf(it.rec) || it.pos;
-    const card =
-      it.type === 'image'
-        ? h('div', { class: 'card card-image' }, it.rec.file ? h('div', { class: 'card-file' }, '📄') : picture(it.rec, { alt: imgLabel(it.rec), draggable: false }), (it.rec.caption || it.rec.file) && h('div', { class: 'card-caption' }, imgLabel(it.rec)))
-        : h('div', { class: `card card-note kind-${it.rec.kind || 'idea'}` }, it.rec.title && h('strong', {}, it.rec.title), h('div', { class: 'card-text' }, it.rec.text));
-    card.style.left = `${place.x}px`;
-    card.style.top = `${place.y}px`;
-    card.append(h('time', { class: 'card-time' }, fmtTime(it.rec.createdAt)));
-    makeDraggable(card, (x, y) => save((all) => (all[it.rec.id] = { x, y })), () => (it.type === 'image' ? openImage(it.rec) : open(it.rec.id)));
-    canvas.append(card);
-  }
-
-  if (!items.length) canvas.append(h('p', { class: 'muted center empty' }, 'Thoughts and pictures on this board can be arranged here.'));
-
-  return h(
-    'div',
-    {},
-    h(
-      'div',
-      { class: 'row board-tools' },
-      h('span', { class: 'muted small' }, 'Drag cards to arrange · tap to open'),
-      h(
-        'button',
-        {
-          class: 'link',
-          type: 'button',
-          onclick: () =>
-            save((all) => {
-              for (const id of Object.keys(all)) delete all[id];
-              all.tidy = true;
-            }, true),
-        },
-        'Tidy up'
-      )
-    ),
-    board
-  );
-}
-
-function makeDraggable(el, onDrop, onTap) {
-  let start = null;
-  el.addEventListener('pointerdown', (e) => {
-    start = { px: e.clientX, py: e.clientY, x: el.offsetLeft, y: el.offsetTop, moved: false, id: e.pointerId };
-    el.setPointerCapture(e.pointerId);
-    el.classList.add('lifted');
-  });
-  el.addEventListener('pointermove', (e) => {
-    if (!start || e.pointerId !== start.id) return;
-    const dx = e.clientX - start.px;
-    const dy = e.clientY - start.py;
-    if (!start.moved && Math.hypot(dx, dy) < 6) return;
-    start.moved = true;
-    el.style.left = `${Math.max(0, start.x + dx)}px`;
-    el.style.top = `${Math.max(0, start.y + dy)}px`;
-  });
-  const end = (e) => {
-    if (!start || e.pointerId !== start.id) return;
-    el.classList.remove('lifted');
-    const s = start;
-    start = null;
-    if (s.moved) onDrop(el.offsetLeft, el.offsetTop);
-    else if (e.type === 'pointerup') onTap();
-  };
-  el.addEventListener('pointerup', end);
-  el.addEventListener('pointercancel', end);
-}
-
 function openImage(image) {
   overlay((close) =>
     h(
@@ -2178,7 +2078,7 @@ let accountBack = '#/'; // Account opens from several screens; go back to the ri
 const onEditPrefs = () => location.hash === EDIT_PREFS;
 const onAccountScreen = () => /^#\/(account|settings)/.test(location.hash);
 let renderToken = 0;
-const screens = projectScreens({ accountLink, addFiles, boardView, imgLabel, newDrawing, openFile, openImage, pickFiles, picture, wordmark, render: () => render() });
+const screens = projectScreens({ accountLink, addFiles, imgLabel, newDrawing, openFile, openImage, pickFiles, picture, wordmark, render: () => render() });
 
 // The bar at the bottom of the phone's lists.
 const navBar = (here) =>

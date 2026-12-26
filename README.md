@@ -11,7 +11,7 @@ A voice notebook for iPhone. Tap the mic, say what's on your mind while walking 
   - splits a ramble into separate ideas when they're unrelated,
   - removes the "um"s and fixes mis-heard words without adding anything,
   - suggests it to the projects it might suit. Nothing is added to a project until you say so.
-- **Projects.** Start a post, a video, an app, something physical or an open canvas by describing the idea. The app finds your past thoughts that fit and says why. Each project is a board of sections (inspiration, storyboard, script, specifications and so on) you can add, rename, move and remove, with an Outline or Draft view of the same content. A thought can be on several boards, and changing or deleting a board never changes your thoughts.
+- **Projects.** Start a post, a video, an app, something physical or an open canvas by describing the idea. The app finds your past thoughts that fit and says why. Each project has a page to write on, a board, and the thoughts that inspire it. Drag thoughts, photos and files onto the board as stickers, connect them with string, add links and files, and copy the text to paste into ChatGPT, Claude or anything else. A thought can be in several projects, and changing or deleting a project never changes your thoughts.
 - **Camera-style capture.** The main screen is laid out like the iPhone camera: a blank canvas to talk or type on, a red record button, your latest note at the bottom left (tap it for all notes) and your account at the top right.
 - **Take your time.** Stopping a recording doesn't save it. Record again, type or attach more, then tap *Save note*. Tap any saved note to edit it on the same screen.
 - **Attachments.** Tap **＋** on the capture screen to take a photo, upload files (pictures, PDFs and so on, up to 8 MB each) or draw. They stay with the note. You can also add pictures, files, drawings, links and written cards straight to a project's board.
@@ -52,8 +52,8 @@ For ChatGPT and Gemini you can also type a model ID. Every provider gets the sam
 | `avatar.js` | The profile photo, or one of nine little trains (`icons/train-*.png`) |
 | `train.js` | The logo, and the pixel train on the Thoughts screen |
 | `app.js` | Screens: capture, thoughts, search, account and settings |
-| `projects.js`, `board.js`, `related.js` | Projects: the screens, the data behind the boards, and finding related thoughts |
-| `richtext.js`, `sortable.js`, `dialog.js`, `ui.js` | Shared pieces: formatted text, reordering, questions, sheets and icons |
+| `projects.js`, `pinboard.js`, `board.js`, `related.js` | Projects: the screens, the board with its stickers, the data behind them, and finding related thoughts |
+| `richtext.js`, `dialog.js`, `ui.js` | Shared pieces: formatted text, questions, sheets and icons |
 | `ai.js` | The Claude / ChatGPT / Gemini calls that sort notes and find related ones |
 | `db.js` | IndexedDB storage, change tracking for sync, export and import |
 | `sync.js` | Accounts and Train of Thought cloud sync |
