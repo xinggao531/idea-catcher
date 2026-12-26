@@ -5,6 +5,34 @@ const BLOCKS = { P: 'p', DIV: 'p', H1: 'h', H2: 'h', H3: 'h', H4: 'h', LI: 'li' 
 
 export const plainText = (doc) => (doc || []).map((b) => b.s.map(([t]) => t).join('')).join('\n').trim();
 
+/** The same for other apps: headings and lists marked the way ChatGPT, Claude and notes apps read them. */
+export const markedText = (doc) =>
+  (doc || [])
+    .map(({ t, s }, i) => {
+      const line = s.map(([text]) => text).join('');
+      const before = i && !(t === 'li' && doc[i - 1].t === 'li') ? '\n' : '';
+      return `${before}${line.trim() && t === 'h' ? '## ' : t === 'li' ? '- ' : ''}${line}`;
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+/** Puts a text on the clipboard, with its formatting for apps that take it. Call it straight from a tap. */
+export async function copyText(doc) {
+  const plain = markedText(doc);
+  if (!navigator.clipboard) throw new Error('This browser can’t copy');
+  if (window.ClipboardItem && navigator.clipboard.write) {
+    const box = document.createElement('div');
+    show(doc, box);
+    try {
+      return await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([plain], { type: 'text/plain' }), 'text/html': new Blob([box.innerHTML], { type: 'text/html' }) })]);
+    } catch {
+      // Some browsers only take plain words.
+    }
+  }
+  return navigator.clipboard.writeText(plain);
+}
+
 export function show(doc, into) {
   into.replaceChildren();
   let list = null;
@@ -72,8 +100,11 @@ const TOOLS = [
   ['•', 'List', 'insertUnorderedList'],
 ];
 
-/** An editable text with its small toolbar. `onChange` gets the new data. */
-export function richText(doc, { label, placeholder, onChange, onDone }) {
+/**
+ * An editable text with its small toolbar. `onChange` gets the new data. `tools` go at the end of the toolbar.
+ * Returns { el, area, doc(), replace(doc), insert(blocks, clientY?) }.
+ */
+export function richText(doc, { label, placeholder, onChange, onDone, tools = [] }) {
   const box = document.createElement('div');
   box.className = 'rich';
   const area = document.createElement('div');
@@ -112,6 +143,29 @@ export function richText(doc, { label, placeholder, onChange, onDone }) {
     });
     bar.append(b);
   }
+  bar.append(...tools);
   box.append(bar, area);
-  return box;
+  return {
+    el: box,
+    area,
+    doc: () => read(area),
+    replace(next) {
+      show(next, area);
+      mark();
+    },
+    /** After the paragraph at a height on the screen, or at the end. */
+    insert(blocks, clientY) {
+      const fresh = document.createElement('div');
+      show(blocks, fresh);
+      const added = [...fresh.children];
+      if (area.classList.contains('is-empty')) area.replaceChildren();
+      const before = clientY == null ? null : [...area.children].find((c) => {
+        const r = c.getBoundingClientRect();
+        return clientY < r.top + r.height / 2;
+      });
+      for (const el of added) area.insertBefore(el, before || null);
+      changed();
+      added[0]?.scrollIntoView({ block: 'nearest' });
+    },
+  };
 }

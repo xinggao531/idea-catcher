@@ -1,18 +1,17 @@
-// The project screens: the gallery, starting a project, and the board. Every type of
-// project uses the same board; only its starting sections differ (see board.js).
+// The project screens: the gallery, starting a project, and a project itself: a text,
+// a board of stickers, and Inspiration, the thoughts that belong to it (see board.js).
 
 import * as db from './db.js';
 import * as boards from './board.js';
-import { TYPES, KINDS_OF_SECTION, hasContent, holdsItems, typeOf } from './board.js';
+import { STICKER_W, TYPES, typeOf } from './board.js';
+import { pinBoard } from './pinboard.js';
 import { hasKey } from './ai.js';
 import { findMore, look, lookHere, onProgress, progress } from './related.js';
 import { ask, askText } from './dialog.js';
-import { plainText, richText, show } from './richtext.js';
-import { sortable } from './sortable.js';
-import { KIND_LABEL, app, h, icon, menuSheet, overlay, toast, wide } from './ui.js';
+import { copyText, plainText, richText } from './richtext.js';
+import { KIND_LABEL, app, h, icon, menuSheet, overlay, toast } from './ui.js';
 
 const phone = matchMedia('(max-width: 767px)');
-const docked = matchMedia('(min-width: 1200px)');
 const byId = (list) => Object.fromEntries(list.map((r) => [r.id, r]));
 const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const attached = (note) => note.imageIds || (note.imageId ? [note.imageId] : []);
@@ -20,7 +19,7 @@ const START = 'ic.start'; // a project being described, kept until it is created
 
 /** `tools` are the parts of app.js these screens need. */
 export function projectScreens(tools) {
-  const { accountLink, addFiles, boardView, imgLabel, newDrawing, openFile, openImage, pickFiles, picture, wordmark, render } = tools;
+  const { accountLink, addFiles, imgLabel, newDrawing, openFile, openImage, pickFiles, picture, wordmark, render } = tools;
 
   // ---------- shared pieces ----------
 
@@ -313,9 +312,9 @@ export function projectScreens(tools) {
 
   // ---------- board ----------
 
-  // The board on screen. `parts` are the drawn sections, by id.
+  // The project on screen: { data, project, parts: { text, refs, board }, notes, images, root, text, board, view }
   let now = null;
-  const shut = new Set(); // sections folded away on this device
+  const views = {}; // project id → where its board was scrolled to, and the open tab on phones
   const isOn = (id) => now?.project.id === id && now.root.isConnected;
 
   const waiting = new Map(); // typing that isn't saved yet: key → { timer, save }
@@ -365,22 +364,25 @@ export function projectScreens(tools) {
   async function load(id) {
     const data = await boards.loadBoardData();
     const project = data.projects.find((p) => p.id === id);
-    return project && { data, project, sections: boards.boardOf(project, data), notes: byId(data.notes), images: byId(data.images) };
+    if (!project) return null;
+    const all = boards.boardOf(project, data);
+    const [text, refs, board] = all.map((m) => m.content);
+    return { data, project, all, parts: { text, refs, board }, notes: byId(data.notes), images: byId(data.images) };
   }
-  /** Reads everything again and redraws these sections, or all of them. */
-  async function refresh(...ids) {
+  /** Reads everything again and redraws what changed. */
+  async function refresh() {
     if (!now) return;
     await flushAll();
     const { root, project } = now;
     const next = await load(project.id);
     if (!next || !root.isConnected || now.root !== root) return;
+    const rewritten = JSON.stringify(next.parts.text.doc) !== JSON.stringify(now.parts.text.doc);
     Object.assign(now, next);
-    const same = now.sections.map((m) => m.id).join() === [...root.querySelectorAll('.section')].map((el) => el.dataset.id).join();
-    if (!same) drawSections();
-    else for (const m of now.sections) if (!ids.length || ids.includes(m.id) || m.kind === 'whiteboard') root.querySelector(`.section[data-id="${CSS.escape(m.id)}"]`).replaceWith(drawSection(m));
-    drawRelated();
+    if (rewritten && !waiting.size && document.activeElement !== now.text.area && JSON.stringify(now.text.doc()) !== JSON.stringify(next.parts.text.doc)) now.text.replace(next.parts.text.doc);
+    drawBoard();
+    drawRefs();
   }
-  const edit = (id, fn) => saving(() => boards.editSection(now.project.id, id, fn));
+  const edit = (slug, fn) => saving(() => boards.editPart(now.project.id, slug, fn));
 
   /** What an item shows: its own words first, else its thought's. */
   function shown(item) {
@@ -390,82 +392,144 @@ export function projectScreens(tools) {
     if (item.type === 'image' && !images.length) return null;
     return { note, images, title: item.title || note?.title || (item.type === 'image' ? images[0].caption || images[0].file?.name || '' : ''), text: item.text || (item.title && note ? '' : note?.text) || '' };
   }
-  const clock = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
   const webLink = (url) => (/^https?:\/\//i.test(url || '') ? url : '');
-  const nameOf = (item, s = shown(item)) => s?.title || s?.text.slice(0, 40) || (item.type === 'link' ? webLink(item.url) : '') || (item.type === 'image' ? 'Picture' : 'Card');
+  const nameOf = (item, s = shown(item)) => s?.title || s?.text.slice(0, 40) || (item.type === 'link' && webLink(item.url) ? new URL(item.url).host : '') || (item.type === 'image' ? 'Picture' : 'Card');
+  const nameOfNote = (n) => n.title || n.text.slice(0, 50) || 'Thought';
 
-  function drawItem(section, item) {
-    const s = shown(item);
-    if (!s) return null;
-    const image = s.images.find((i) => !i.file);
-    const file = !image && s.images[0];
-    const words = !image && !file && item.type === 'note' && section.kind !== 'sequence';
-    const el = h(
-      'article',
-      { class: `item ${image ? 'has-picture' : ''} ${words ? 'quote' : ''} item-${item.type}`, 'data-id': item.id, 'data-sort': '' },
-      h(
-        'button',
-        { class: 'item-open', type: 'button', 'aria-label': `Open ${nameOf(item, s)}`, onclick: () => itemSheet(section.id, item.id) },
-        image && h('span', { class: 'item-picture' }, picture(image), s.images.length > 1 && h('span', { class: 'more-pictures' }, `+${s.images.length - 1}`)),
-        file && h('span', { class: 'item-file' }, icon('file'), h('span', {}, imgLabel(file))),
-        !image && !file && section.kind === 'sequence' && h('span', { class: 'item-blank' }, icon('image')),
-        section.content.timed && h('span', { class: 'seconds' }, icon('video'), clock(item.seconds || 0)),
-        s.title && h('strong', {}, s.title),
-        s.text && h('span', { class: `item-text ${image && section.kind !== 'sequence' ? 'outline-only' : ''}` }, s.text),
-        !s.title && !s.text && !image && !file && h('span', { class: 'muted' }, 'Tap to write'),
-        item.seed && !s.text && h('span', { class: 'muted' }, 'Tap to write'),
-        item.annotation && h('span', { class: 'annotation' }, item.annotation)
-      ),
-      item.type === 'link' && webLink(item.url) && h('a', { class: 'item-url', href: webLink(item.url), target: '_blank', rel: 'noopener noreferrer' }, icon('link'), new URL(item.url).host)
-    );
-    const handle = h('button', { class: 'grip', type: 'button', 'aria-label': `Move ${nameOf(item, s)}. Use the arrow keys.` }, icon('grip'));
-    el.append(handle);
-    sortable(handle, el, (ids) => edit(section.id, (m) => void m.content.items.sort((a, b) => place(ids, a.id) - place(ids, b.id))).then(sync));
-    return el;
+  // ----- the text -----
+
+  const saveText = (doc) => later('text', () => boards.editPart(now.project.id, 'text', (c) => void (c.doc = doc)));
+  /** Adds a thought's words to the text: where it was dropped, or at the end. */
+  function writeIn(words, clientY) {
+    const lines = words.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) return toast('There are no words in this one.');
+    now.text.insert(lines.map((l) => ({ t: 'p', s: [[l, '']] })), clientY);
+    toast('Added to the text');
   }
-  const place = (ids, id) => (ids.includes(id) ? ids.indexOf(id) : ids.length); // hidden ones go last
+  const wordsOf = (note) => note.text.trim() || note.title || '';
+  async function copy() {
+    const doc = now.text.doc();
+    if (!plainText(doc)) return toast('There is no text to copy yet.');
+    await copyText(doc).then(() => toast('Copied. Paste it into ChatGPT, Claude or any other app.', 3500), (e) => toast(`Couldn't copy: ${e.message || e}`, 4000));
+  }
+
+  // ----- the board -----
+
+  function drawBoard() {
+    const list = now.parts.board.items.map((item) => {
+      const s = shown(item);
+      if (!s) return null;
+      const image = s.images.find((i) => !i.file);
+      const file = !image && s.images[0];
+      const link = item.type === 'link' && webLink(item.url);
+      const name = nameOf(item, s);
+      return {
+        id: item.id,
+        x: item.x,
+        y: item.y,
+        name,
+        className: `sticker-${item.type} ${s.note ? `kind-${s.note.kind || 'idea'}` : ''} ${image ? 'has-picture' : ''}`,
+        body: [
+          h(
+            'button',
+            { class: 'sticker-open', type: 'button', 'aria-label': `Open ${name}. Move it with the arrow keys.` },
+            image && h('span', { class: 'sticker-picture' }, picture(image, { draggable: false }), s.images.length > 1 && h('span', { class: 'more-pictures' }, `+${s.images.length - 1}`)),
+            file && h('span', { class: 'sticker-file' }, icon('file'), h('span', {}, imgLabel(file))),
+            s.title && !file && h('strong', {}, s.title),
+            s.text && h('span', { class: 'sticker-text' }, s.text),
+            !s.title && !s.text && !image && !file && h('span', { class: 'muted' }, link ? 'Tap to add a title' : 'Tap to write'),
+            item.annotation && h('span', { class: 'annotation' }, item.annotation)
+          ),
+          link && h('a', { class: 'sticker-url', href: link, target: '_blank', rel: 'noopener noreferrer', draggable: 'false' }, icon('link'), h('span', {}, new URL(link).host)),
+        ],
+      };
+    });
+    now.board.draw(list.filter(Boolean), now.parts.board.links || []);
+  }
   // After dragging, the screen is already right; only the data needs reading again.
   async function sync() {
     const next = now && (await load(now.project.id));
-    if (next && now) Object.assign(now, next);
+    if (next && now?.project.id === next.project.id) Object.assign(now, next);
   }
 
-  async function moveItem(sectionId, itemId, by) {
-    await edit(sectionId, (m) => {
-      const visible = m.content.items.filter((i) => shown(i));
-      const other = visible[visible.findIndex((i) => i.id === itemId) + by];
-      if (!other) return false;
-      const items = m.content.items;
-      const [a, b] = [items.findIndex((i) => i.id === itemId), items.indexOf(other)];
-      items.splice(b, 0, items.splice(a, 1)[0]);
+  /** Puts things on the board: where they were dropped, or in a free place. A thought is there once; dropping it again moves it. */
+  async function stick(items, at) {
+    let last;
+    const area = now.board.visible();
+    const ok = await edit('board', (c) => {
+      items.forEach((item, n) => {
+        const there = item.type === 'note' && c.items.find((i) => i.noteId === item.noteId);
+        if (there && !at) return (last = there.id);
+        const spot = at ? { x: at.x + n * (STICKER_W + 24), y: at.y } : boards.freeSpot(c.items.filter((i) => shown(i)), area);
+        if (there) c.items = c.items.filter((i) => i !== there);
+        c.items.push({ id: db.uid(), ...(there || item), ...spot });
+        last = c.items.at(-1).id;
+      });
     });
-    await refresh(sectionId);
+    if (!ok) return;
+    await refresh();
+    now.board.show(last);
+  }
+  /** Files kept with the project; what was added is found by what is new. */
+  async function stickFiles(add, at) {
+    const { id } = now.project;
+    const before = new Set((await db.byProject('images', id)).map((i) => i.id));
+    await add(id);
+    const fresh = (await db.byProject('images', id)).filter((i) => !before.has(i.id)).sort((a, b) => a.createdAt - b.createdAt);
+    if (fresh.length) await stick(fresh.map((i) => ({ type: 'image', imageId: i.id })), at);
+  }
+  async function stickLink(url, at) {
+    const full = /^[a-z][a-z\d+.-]*:/i.test(url) ? url : `https://${url}`;
+    if (!URL.canParse?.(full) || !webLink(full)) return toast("That doesn't look like a web address.");
+    await stick([{ type: 'link', title: '', url: full, text: '' }], at);
   }
 
-  /** Everything about one item. Changes here belong to this board, never to the thought. */
-  function itemSheet(sectionId, itemId) {
-    const section = now.sections.find((m) => m.id === sectionId);
-    const item = section?.content.items.find((i) => i.id === itemId);
+  const boardEvents = {
+    move: (id, x, y) =>
+      edit('board', (c) => {
+        const item = c.items.find((i) => i.id === id);
+        if (!item) return false;
+        c.items = [...c.items.filter((i) => i !== item), { ...item, x, y }];
+      }).then(sync),
+    open: (id) => stickerSheet(id),
+    async connect(a, b) {
+      let fresh = true;
+      await edit('board', (c) => (fresh = boards.connect(c, a, b)));
+      if (fresh === false) toast('These are already connected.');
+      await refresh();
+    },
+    string(a, b) {
+      const name = (id) => nameOf(now.parts.board.items.find((i) => i.id === id));
+      menuSheet(`${name(a)} and ${name(b)}`, [['Remove the string', () => cut(a, b), true]]);
+    },
+    files: (files, at) => stickFiles((id) => addFiles(files, id), at),
+    link: stickLink,
+  };
+  const cut = (a, b) => edit('board', (c) => boards.disconnect(c, a, b)).then(refresh);
+
+  /** Everything about one sticker. Changes here belong to this board, never to the thought. */
+  function stickerSheet(id) {
+    const item = now.parts.board.items.find((i) => i.id === id);
     const s = item && shown(item);
     if (!s) return;
-    const key = `item:${itemId}`;
+    const key = `item:${id}`;
     const draft = {};
     const change = (field, value) => {
       draft[field] = value;
       later(key, () =>
-        boards.editSection(now.project.id, sectionId, (m) => {
-          const it = m.content.items.find((i) => i.id === itemId);
+        boards.editPart(now.project.id, 'board', (c) => {
+          const it = c.items.find((i) => i.id === id);
           if (!it) return false;
           Object.assign(it, draft);
         })
       );
     };
-    const field = (label, name, { long, value = item[name] || '', ...attrs } = {}) =>
-      h('label', { class: 'sheet-field' }, h('span', {}, label), h(long ? 'textarea' : 'input', { ...(long ? { rows: '3' } : { type: 'text' }), ...attrs, value, oninput: (e) => change(name, e.target.value) }));
-    const own = section.kind === 'sequence' || item.type === 'card' || item.type === 'link';
-    const others = now.sections.filter((m) => holdsItems(m) && m.id !== sectionId);
-    const visible = section.content.items.filter((i) => shown(i));
-    const at = visible.indexOf(item);
+    const field = (label, name, { long, ...attrs } = {}) =>
+      h('label', { class: 'sheet-field' }, h('span', {}, label), h(long ? 'textarea' : 'input', { ...(long ? { rows: '3' } : { type: 'text' }), ...attrs, value: item[name] || '', oninput: (e) => change(name, e.target.value) }));
+    const own = item.type === 'card' || item.type === 'link';
+    const others = now.parts.board.items.filter((i) => i.id !== id && shown(i));
+    const tied = (now.parts.board.links || []).filter((l) => l.includes(id)).map((l) => others.find((i) => l.includes(i.id))).filter(Boolean);
+    const free = others.filter((i) => !tied.includes(i));
     overlay(
       (close) => {
         const go = (fn) => async () => {
@@ -473,105 +537,48 @@ export function projectScreens(tools) {
           await flush(key);
           await fn();
         };
+        const row = (label, fn, className = '') => h('button', { class: `group-row action ${className}`, type: 'button', onclick: go(fn) }, label);
         return h(
           'div',
           { class: 'item-sheet' },
           s.images.length > 0 && h('div', { class: 'tiles' }, s.images.map((i) => h('button', { class: 'tile', type: 'button', 'aria-label': imgLabel(i), onclick: go(() => openImage(i)) }, i.file ? [icon('file'), h('span', { class: 'tile-name' }, i.file.name)] : picture(i)))),
           own
-            ? [
-                field(section.kind === 'sequence' ? (section.content.timed ? 'Scene' : 'Title') : 'Title', 'title', { value: item.title ?? s.title }),
-                item.type === 'link' && field('Web address', 'url', { type: 'url', placeholder: 'https://', inputmode: 'url', autocapitalize: 'off' }),
-                field(section.content.timed ? 'What happens' : 'Text', 'text', { long: true, value: item.text ?? s.text }),
-                section.content.timed &&
-                  h('label', { class: 'sheet-field' }, h('span', {}, 'Length in seconds'), h('input', { type: 'number', min: '0', max: '3600', inputmode: 'numeric', value: item.seconds ?? '', oninput: (e) => change('seconds', Math.min(3600, Math.max(0, Number(e.target.value) || 0))) })),
-              ]
+            ? [field('Title', 'title'), item.type === 'link' && field('Web address', 'url', { type: 'url', placeholder: 'https://', inputmode: 'url', autocapitalize: 'off' }), field('Text', 'text', { long: true })]
             : [h('h3', {}, nameOf(item, s)), s.text && s.text !== nameOf(item, s) && h('p', { class: 'source-text' }, s.text)],
           field('Note for this project', 'annotation', { long: true, placeholder: 'Only shown on this board' }),
           h(
             'section',
             { class: 'group' },
             s.note && !String(s.note.projectId).startsWith('__') && h('a', { class: 'group-row action', href: `#/note/${s.note.id}` }, 'Open the thought'),
-            s.images[0]?.file && h('button', { class: 'group-row action', type: 'button', onclick: () => openFile(s.images[0]) }, 'Open the file'),
-            at > 0 && h('button', { class: 'group-row action', type: 'button', onclick: go(() => moveItem(sectionId, itemId, -1)) }, 'Move earlier'),
-            at < visible.length - 1 && h('button', { class: 'group-row action', type: 'button', onclick: go(() => moveItem(sectionId, itemId, 1)) }, 'Move later'),
-            others.length > 0 &&
-              h('label', { class: 'group-row' }, h('span', { class: 'row-name' }, 'Move to'), h('select', { class: 'move', 'aria-label': 'Move to another section', onchange: (e) => {
+            s.images[0]?.file && row('Open the file', () => openFile(s.images[0])),
+            item.type !== 'image' && row('Add the words to the text', () => {
+              const it = now.parts.board.items.find((i) => i.id === id) || item;
+              const latest = { ...it, ...draft };
+              writeIn(own ? [latest.title, latest.text].filter(Boolean).join('\n') : s.text || s.title);
+            }),
+            tied.map((i) => h('div', { class: 'group-row' }, h('span', { class: 'row-name' }, `Connected to ${nameOf(i)}`), h('button', { class: 'link', type: 'button', 'aria-label': `Remove the string to ${nameOf(i)}`, onclick: go(() => cut(id, i.id)) }, 'Remove'))),
+            free.length > 0 &&
+              h('label', { class: 'group-row' }, h('span', { class: 'row-name' }, 'Connect to'), h('select', { class: 'move', 'aria-label': 'Connect to another sticker', onchange: (e) => {
                 const to = e.target.value;
-                if (to) go(() => moveBetween(sectionId, to, itemId))();
-              } }, h('option', { value: '' }, 'Choose a section'), others.map((m) => h('option', { value: m.id }, m.title)))),
-            h('button', { class: 'group-row action danger', type: 'button', onclick: go(async () => {
+                if (to) go(() => boardEvents.connect(id, to))();
+              } }, h('option', { value: '' }, 'Choose a sticker'), free.map((i) => h('option', { value: i.id }, nameOf(i))))),
+            row('Remove from the board', async () => {
               const only = item.type === 'image' && (await boards.usedOnce(item.imageId));
               if (only && !(await ask(`Delete this ${s.images[0].file ? 'file' : 'picture'}?`, 'Delete', { detail: "It isn't used anywhere else." }))) return;
-              await edit(sectionId, (m) => void (m.content.items = m.content.items.filter((i) => i.id !== itemId)));
+              await edit('board', (c) => boards.takeOff(c, id));
               if (only) await db.remove('images', item.imageId);
-              if (item.type === 'note') toast('Removed from this board. The thought is still in your list.');
-              await refresh(sectionId);
-            }) }, 'Remove from board')
+              if (item.type === 'note') toast('Taken off the board. The thought is still in your list.');
+              await refresh();
+            }, 'danger')
           )
         );
       },
-      { label: nameOf(item, s), onClose: () => flush(key).then(() => refresh(sectionId)) }
+      { label: nameOf(item, s), onClose: () => flush(key).then(refresh) }
     );
   }
 
-  async function moveBetween(from, to, itemId) {
-    const item = now.sections.find((m) => m.id === from).content.items.find((i) => i.id === itemId);
-    // Added to the new place first, so it can't get lost in between.
-    await edit(to, (m) => void (m.content.items.some((i) => item.noteId && i.noteId === item.noteId) || m.content.items.push({ ...item, seed: undefined })));
-    await edit(from, (m) => void (m.content.items = m.content.items.filter((i) => i.id !== itemId)));
-    await refresh(from, to);
-  }
-
-  // ----- adding things -----
-
-  function addSheet(sectionId) {
-    const targets = now.sections.filter(holdsItems);
-    let to = targets.find((m) => m.id === sectionId) || targets.find((m) => m.id.endsWith(':refs')) || targets[0];
-    const list = h('div', { class: 'pick-list' });
-    let q = '';
-    const draw = () => {
-      const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-      const here = new Set((to ? now.sections.find((m) => m.id === to.id)?.content.items || [] : []).map((i) => i.noteId));
-      const notes = now.data.notes
-        .filter((n) => !String(n.projectId).startsWith('__') && terms.every((t) => boards.noteText(n, now.images).toLowerCase().includes(t)))
-        .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, 40);
-      list.replaceChildren(
-        ...notes.map((n) => {
-          const name = n.title || n.text.slice(0, 50) || 'Thought';
-          const on = here.has(n.id);
-          return h(
-            'div',
-            { class: 'pick' },
-            thumb(attached(n).map((id) => now.images[id]).filter(Boolean), n),
-            h('span', { class: 'pick-words' }, h('strong', {}, name), h('span', { class: 'muted small' }, n.title ? n.text : KIND_LABEL[n.kind] || '')),
-            h('button', { class: 'soft', type: 'button', disabled: on, 'aria-label': on ? `Added: ${name}` : `Add ${name}`, onclick: async (e) => {
-              e.currentTarget.disabled = true;
-              const next = e.currentTarget.closest('.pick').nextElementSibling?.querySelector('button');
-              await saving(() => boards.addNote(now.project.id, n.id, { sectionId: to?.id }));
-              await refresh(...(to ? [to.id] : []));
-              draw();
-              if (document.activeElement === document.body) next?.focus();
-            } }, icon(on ? 'check' : 'plus'), on ? 'Added' : 'Add')
-          );
-        })
-      );
-      if (!notes.length) list.append(h('p', { class: 'muted center' }, q ? 'No thoughts match.' : 'Your thoughts will show up here.'));
-    };
-    const put = async (items) => {
-      if (!to) to = await saving(() => boards.addSection(now.project.id, 'collection', 'Inspiration'));
-      if (!to || to === true) return;
-      await saving(() => boards.addItems(now.project.id, to.id, items));
-      await refresh(to.id);
-    };
-    /** Files kept with the project; what was added is found by what is new. */
-    const putFiles = async (add) => {
-      const { id } = now.project;
-      const before = new Set((await db.byProject('images', id)).map((i) => i.id));
-      await add(id);
-      const fresh = (await db.byProject('images', id)).filter((i) => !before.has(i.id)).sort((a, b) => a.createdAt - b.createdAt);
-      if (fresh.length) await put(fresh.map((i) => ({ type: 'image', imageId: i.id })));
-    };
+  /** What can be added to the board that isn't a thought. */
+  function addToBoard() {
     overlay(
       (close) => {
         const act = (image, label, fn) =>
@@ -581,242 +588,256 @@ export function projectScreens(tools) {
             close();
             await done;
           } }, icon(image), label);
-        draw();
         return h(
           'div',
           { class: 'add-sheet' },
           h('h3', {}, 'Add to the board'),
-          targets.length > 1 &&
-            h('label', { class: 'sheet-field' }, h('span', {}, 'Section'), h('select', { 'aria-label': 'Section', onchange: (e) => {
-              to = targets.find((m) => m.id === e.target.value);
-              draw();
-            } }, targets.map((m) => h('option', { value: m.id, selected: m.id === to.id }, m.title)))),
           h(
             'div',
             { class: 'add-actions' },
-            act('mic', 'New thought', async () => (location.hash = `#/for/${now.project.id}`)),
-            act('image', 'Pictures or files', () => pickFiles().then((files) => putFiles((id) => addFiles(files, id)))),
-            act('draw', 'Draw', () => putFiles((id) => newDrawing(id, `project:${id}`))),
-            act('text', 'Written card', async () => {
-              const text = await askText('Write a card', { long: true, yes: 'Add' });
-              if (text) await put([{ type: 'card', title: '', text }]);
-            }),
+            act('image', 'Photos or files', () => pickFiles().then((files) => stickFiles((id) => addFiles(files, id)))),
             act('link', 'Link', async () => {
               const url = await askText('Add a link', { yes: 'Add', placeholder: 'https://' });
-              if (!url) return;
-              const full = /^[a-z][a-z\d+.-]*:/i.test(url) ? url : `https://${url}`;
-              if (!URL.canParse?.(full) || !webLink(full)) return toast("That doesn't look like a web address.");
-              await put([{ type: 'link', title: '', url: full, text: '' }]);
-            })
+              if (url) await stickLink(url);
+            }),
+            act('text', 'Sticky note', async () => {
+              const text = await askText('Write a sticky note', { long: true, yes: 'Add' });
+              if (text) await stick([{ type: 'card', title: '', text }]);
+            }),
+            act('draw', 'Drawing', () => stickFiles((id) => newDrawing(id, `project:${id}`)))
           ),
+          h('p', { class: 'muted small' }, phone.matches ? 'To add a thought, open Inspiration and tap Board.' : 'You can also drag files and links from your computer onto the board.')
+        );
+      },
+      { label: 'Add to the board' }
+    );
+  }
+
+  // ----- inspiration -----
+
+  /** Picks thoughts from the whole library. */
+  function addThoughts() {
+    const list = h('div', { class: 'pick-list' });
+    let q = '';
+    const draw = () => {
+      const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+      const here = new Set(now.parts.refs.items.map((i) => i.noteId));
+      const notes = now.data.notes
+        .filter((n) => !String(n.projectId).startsWith('__') && terms.every((t) => boards.noteText(n, now.images).toLowerCase().includes(t)))
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, 40);
+      list.replaceChildren(
+        ...notes.map((n) => {
+          const name = nameOfNote(n);
+          const on = here.has(n.id);
+          return h(
+            'div',
+            { class: 'pick' },
+            thumb(attached(n).map((id) => now.images[id]).filter(Boolean), n),
+            h('span', { class: 'pick-words' }, h('strong', {}, name), h('span', { class: 'muted small' }, n.title ? n.text : KIND_LABEL[n.kind] || '')),
+            h('button', { class: 'soft', type: 'button', disabled: on, 'aria-label': on ? `Added: ${name}` : `Add ${name}`, onclick: async (e) => {
+              e.currentTarget.disabled = true;
+              const next = e.currentTarget.closest('.pick').nextElementSibling?.querySelector('button');
+              await saving(() => boards.addNote(now.project.id, n.id));
+              await refresh();
+              draw();
+              if (document.activeElement === document.body) next?.focus();
+            } }, icon(on ? 'check' : 'plus'), on ? 'Added' : 'Add')
+          );
+        })
+      );
+      if (!notes.length) list.append(h('p', { class: 'muted center' }, q ? 'No thoughts match.' : 'No thoughts at the moment'));
+    };
+    draw();
+    overlay(
+      () =>
+        h(
+          'div',
+          { class: 'add-sheet' },
+          h('h3', {}, 'Add thoughts'),
+          h('a', { class: 'soft new-for', href: `#/for/${now.project.id}` }, icon('mic'), 'New thought for this project'),
           h('label', { class: 'search-box' }, icon('search'), h('input', { type: 'search', 'aria-label': 'Search your thoughts', placeholder: 'Search your thoughts', oninput: (e) => {
             q = e.target.value;
             draw();
           } })),
           list
-        );
-      },
-      { label: 'Add to the board', className: 'tall' }
+        ),
+      { label: 'Add thoughts', className: 'tall' }
     );
   }
 
-  const addSectionSheet = () =>
-    menuSheet(
-      'Add a section',
-      Object.entries(KINDS_OF_SECTION).map(([kind, k]) => [k.label, async () => {
-        const made = await saving(() => boards.addSection(now.project.id, kind));
-        await refresh();
-        if (made) now.root.querySelector(`.section[data-id="${CSS.escape(made.id)}"]`)?.scrollIntoView({ block: 'center' });
-      }])
-    );
-
-  // ----- sections -----
-
-  const bodies = {
-    text(m) {
-      const doc = m.content.doc;
-      const write = (into, onDone) => richText(doc, { label: m.title, placeholder: 'Write here…', onDone, onChange: (next) => later(`text:${m.id}`, () => boards.editSection(now.project.id, m.id, (x) => void (x.content.doc = next))) });
-      if (!phone.matches) return write(null, () => flush(`text:${m.id}`).then(sync));
-      const preview = h('div', { class: 'rich-preview' });
-      show(doc, preview);
-      if (!plainText(doc)) preview.append(h('p', { class: 'muted' }, 'Tap to write'));
-      return h('button', { class: 'text-open', type: 'button', 'aria-label': `Edit ${m.title}`, onclick: () => {
-        const fit = () => {
-          const v = visualViewport;
-          full.style.height = `${v.height}px`;
-          full.style.top = `${v.offsetTop}px`;
-        };
-        const stop = () => {
-          visualViewport?.removeEventListener('resize', fit);
-          visualViewport?.removeEventListener('scroll', fit);
-        };
-        overlay((close) => h('div', { class: 'full-text' }, h('div', { class: 'full-head' }, h('h3', {}, m.title), h('button', { class: 'primary', type: 'button', onclick: close }, 'Done')), write()), { className: 'full', label: m.title, onClose: () => {
-          stop();
-          flush(`text:${m.id}`).then(() => refresh(m.id));
-        } });
-        const full = document.querySelector('.overlay.full');
-        visualViewport?.addEventListener('resize', fit);
-        visualViewport?.addEventListener('scroll', fit);
-        full.querySelector('.rich-text').focus();
-      } }, preview, icon('draw'));
-    },
-    specs(m) {
-      const list = h('div', { class: 'specs' });
-      const change = (id, k, v) => later(`spec:${id}:${k}`, () => boards.editSection(now.project.id, m.id, (x) => {
-        const row = x.content.rows.find((r) => r.id === id);
-        if (!row) return false;
-        row[k] = v;
-      }));
-      for (const r of m.content.rows) {
-        const row = h(
-          'div',
-          { class: 'spec', 'data-sort': '', 'data-id': r.id },
-          h('input', { type: 'text', class: 'spec-name', 'aria-label': 'Detail', placeholder: 'Detail', value: r.k, oninput: (e) => change(r.id, 'k', e.target.value) }),
-          h('input', { type: 'text', 'aria-label': r.k || 'Value', placeholder: '—', value: r.v, oninput: (e) => change(r.id, 'v', e.target.value) }),
-          h('button', { class: 'icon', type: 'button', 'aria-label': `Remove ${r.k || 'this line'}`, onclick: async () => {
-            await flushAll();
-            await edit(m.id, (x) => void (x.content.rows = x.content.rows.filter((y) => y.id !== r.id)));
-            refresh(m.id);
-          } }, icon('close'))
-        );
-        const grip = h('button', { class: 'grip', type: 'button', 'aria-label': `Move ${r.k || 'this line'}. Use the arrow keys.` }, icon('grip'));
-        row.prepend(grip);
-        sortable(grip, row, (ids) => edit(m.id, (x) => void x.content.rows.sort((a, b) => place(ids, a.id) - place(ids, b.id))).then(sync));
-        list.append(row);
-      }
-      list.append(h('button', { class: 'quiet', type: 'button', onclick: async () => {
-        await flushAll();
-        await edit(m.id, (x) => void x.content.rows.push({ id: db.uid(), k: '', v: '' }));
-        await refresh(m.id);
-        now.root.querySelector(`.section[data-id="${CSS.escape(m.id)}"] .spec:last-of-type .spec-name`)?.focus();
-      } }, icon('plus'), 'Add a line'));
-      return list;
-    },
-    whiteboard(m) {
-      const ids = boards.noteIdsOn(now.sections);
-      const notes = [...ids].map((id) => now.notes[id]).filter(Boolean);
-      const images = boards.picturesOn(now.sections, now.notes, now.images);
-      const save = (fn, redraw) => edit(m.id, (x) => void fn(x.content.pos)).then(() => (redraw ? refresh(m.id) : sync()));
-      return boardView({ notes: notes.filter((n) => !(n.wordless && attached(n).some((id) => now.images[id]))), images, pos: m.content.pos, save, open: (noteId) => {
-        const section = now.sections.find((x) => x.content.items?.some((i) => i.noteId === noteId));
-        itemSheet(section.id, section.content.items.find((i) => i.noteId === noteId).id);
-      } });
-    },
-    items(m) {
-      const items = m.content.items.map((i) => drawItem(m, i)).filter(Boolean);
-      const add = h('button', { class: 'item-add', type: 'button', 'aria-label': `Add to ${m.title}`, onclick: () => addSheet(m.id) }, icon('plus'), h('span', {}, items.length ? 'Add' : m.kind === 'sequence' ? (m.content.timed ? 'Add the first shot' : 'Add the first picture') : 'Add thoughts, pictures or cards'));
-      return h('div', { class: `items items-${m.kind}` }, items, add);
-    },
-  };
-
-  function sectionMenu(m) {
-    const at = now.sections.findIndex((x) => x.id === m.id);
-    const move = (by) => async () => {
-      const ids = now.sections.map((x) => x.id);
-      ids.splice(at + by, 0, ids.splice(at, 1)[0]);
-      await saving(() => boards.orderSections(now.project.id, ids));
-      await refresh();
-      now.root.querySelector(`.section[data-id="${CSS.escape(m.id)}"] .section-more`)?.focus();
-    };
-    menuSheet(m.title, [
-      holdsItems(m) && ['Add to this section', () => addSheet(m.id)],
-      ['Rename section', async () => {
-        const title = await askText('Rename section', { value: m.title, label: 'Section name' });
-        if (!title) return;
-        await edit(m.id, (x) => void (x.title = title));
-        refresh(m.id);
-      }],
-      m.kind === 'sequence' && [m.content.timed ? 'Hide lengths' : 'Show lengths', async () => {
-        await edit(m.id, (x) => void (x.content.timed = !x.content.timed));
-        refresh(m.id);
-      }],
-      !phone.matches && [m.half ? 'Make it full width' : 'Make it half width', async () => {
-        await edit(m.id, (x) => void (x.half = !x.half));
-        refresh(m.id);
-      }],
-      at > 0 && ['Move up', move(-1)],
-      at < now.sections.length - 1 && ['Move down', move(1)],
-      ['Remove section', async () => {
-        if (hasContent(m) && !(await ask(`Remove “${m.title}”?`, 'Remove', { detail: holdsItems(m) ? 'Your thoughts are kept. Cards, and pictures added only here, are deleted.' : m.kind === 'whiteboard' ? 'Your thoughts are kept. Only the arrangement is lost.' : 'What is written here is deleted.' }))) return;
-        const pictures = (m.content.items || []).filter((i) => i.type === 'image').map((i) => i.imageId);
-        const only = [];
-        for (const id of pictures) if (await boards.usedOnce(id)) only.push(id);
-        if (await saving(() => boards.removeSection(now.project.id, m.id))) for (const id of only) await db.remove('images', id);
-        refresh();
-      }, true],
-    ]);
-  }
-
-  function drawSection(m) {
-    const folded = shut.has(m.id);
-    const body = h('div', { class: 'section-body', id: `body-${m.id}`, hidden: folded }, (holdsItems(m) ? bodies.items : bodies[m.kind])(m));
-    const fold = h('button', { class: 'section-title-button', type: 'button', 'aria-expanded': String(!folded), 'aria-controls': `body-${m.id}`, onclick: () => {
-      body.hidden = !body.hidden;
-      fold.setAttribute('aria-expanded', String(!body.hidden));
-      if (body.hidden) shut.add(m.id);
-      else shut.delete(m.id);
-    } }, icon(KINDS_OF_SECTION[m.kind].icon), h('span', {}, m.title), icon('down'));
-    const grip = h('button', { class: 'grip section-grip', type: 'button', 'aria-label': `Move ${m.title}. Use the arrow keys.` }, icon('grip'));
-    const el = h(
-      'section',
-      { class: `section section-${m.kind} ${m.half ? 'half' : ''}`, 'data-id': m.id, 'data-sort': '', 'aria-label': m.title },
-      h('div', { class: 'section-head' }, grip, h('h2', {}, fold), h('button', { class: 'icon section-more', type: 'button', 'aria-label': `More for ${m.title}`, onclick: () => sectionMenu(now.sections.find((x) => x.id === m.id) || m) }, icon('more'))),
-      body
-    );
-    sortable(grip, el, (ids) => saving(() => boards.orderSections(now.project.id, ids)).then(sync));
+  /**
+   * Lets something in Inspiration be dragged onto the board or into the text. A finger drags
+   * sideways, so the list still scrolls. Phones show one part at a time and have buttons instead.
+   */
+  function draggable(el, { item, words = '', before }) {
+    el.classList.add('drags');
+    el.addEventListener('dragstart', (e) => e.preventDefault()); // the browser's own dragging
+    el.addEventListener('pointerdown', (e) => {
+      if (phone.matches || e.button || e.target.closest('.no-drag')) return;
+      e.stopPropagation(); // a picture inside a thought is dragged by itself
+      const from = { x: e.clientX, y: e.clientY };
+      const box = el.getBoundingClientRect();
+      const [board, text] = [now.board.el, now.text.el];
+      let ghost = null;
+      const over = (m) => {
+        const hit = document.elementFromPoint(m.clientX, m.clientY);
+        return board.contains(hit) ? board : words && text.contains(hit) ? text : null;
+      };
+      const move = (m) => {
+        if (m.pointerId !== e.pointerId) return;
+        if (!ghost) {
+          if (Math.hypot(m.clientX - from.x, m.clientY - from.y) < 6) return;
+          ghost = el.cloneNode(true);
+          ghost.classList.add('drag-ghost', 'moving');
+          ghost.style.width = `${Math.min(box.width, 220)}px`;
+          now.root.querySelector('.paper').append(ghost);
+          document.body.classList.add('dragging-out');
+        }
+        ghost.style.left = `${m.clientX - Math.min(from.x - box.left, 200)}px`;
+        ghost.style.top = `${m.clientY - Math.min(from.y - box.top, 60)}px`;
+        const target = over(m);
+        for (const t of [board, text]) t.classList.toggle('drop-here', t === target);
+      };
+      const stop = () => {
+        for (const [type, fn] of [['pointermove', move], ['pointerup', end], ['pointercancel', stop], ['keydown', key]]) removeEventListener(type, fn, true);
+        for (const t of [board, text]) t.classList.remove('drop-here');
+        document.body.classList.remove('dragging-out');
+        ghost?.remove();
+      };
+      const key = (k) => k.key === 'Escape' && stop();
+      const end = async (m) => {
+        if (m.pointerId !== e.pointerId) return;
+        const target = ghost && over(m);
+        const dragged = !!ghost;
+        stop();
+        if (!dragged) return;
+        // The click that follows isn't a tap on what was dragged.
+        const swallow = (c) => (c.preventDefault(), c.stopPropagation());
+        addEventListener('click', swallow, true);
+        setTimeout(() => removeEventListener('click', swallow, true));
+        if (!target) return;
+        const at = now.board.spotAt(m.clientX, m.clientY);
+        if (before) await before();
+        if (target === text) {
+          writeIn(words, m.clientY);
+          if (before) await refresh();
+        } else await stick([item], at);
+      };
+      for (const [type, fn] of [['pointermove', move], ['pointerup', end], ['pointercancel', stop], ['keydown', key]]) addEventListener(type, fn, true);
+    });
     return el;
   }
 
-  function drawSections() {
-    const box = now.root.querySelector('.sections');
-    box.replaceChildren(...now.sections.map(drawSection));
-    if (!now.sections.length) box.append(h('p', { class: 'muted empty center' }, 'This board is empty. Add a section to begin.'));
+  function goTab(tab) {
+    now.view.tab = tab;
+    showTab();
   }
+  function showTab() {
+    const { root, view } = now;
+    root.querySelector('.board-page').dataset.tab = view.tab;
+    root.querySelectorAll('.part-tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === view.tab)));
+    if (view.tab === 'board') now.board.ready();
+  }
+
+  function drawInspiration() {
+    const onBoard = new Set(now.parts.board.items.map((i) => i.noteId || i.imageId));
+    const refs = now.parts.refs.items.map((item) => ({ item, note: now.notes[item.noteId] })).filter((r) => r.note);
+    return [
+      h('div', { class: 'refs-head' }, h('h2', {}, 'Inspiration'), h('button', { class: 'soft', type: 'button', 'aria-label': 'Add thoughts', onclick: addThoughts }, icon('plus'), 'Add')),
+      !refs.length && h('p', { class: 'muted' }, 'Add thoughts that belong to this project. Then put them on the board or in the text.'),
+      ...refs.map(({ item, note }) => {
+        const name = nameOfNote(note);
+        const images = attached(note).map((id) => now.images[id]).filter(Boolean);
+        const there = onBoard.has(note.id);
+        const card = h(
+          'article',
+          { class: `ref kind-${note.kind || 'idea'}`, 'data-note': note.id },
+          h('div', { class: 'ref-top' }, h('a', { class: 'ref-words', href: `#/note/${note.id}`, draggable: 'false' }, note.title && h('strong', {}, note.title), note.text && h('span', { class: 'excerpt' }, note.text), !note.title && !note.text && h('strong', {}, name)), h('button', { class: 'icon no-drag', type: 'button', 'aria-label': `More for ${name}`, onclick: () =>
+            menuSheet(name, [
+              ['Open the thought', () => (location.hash = `#/note/${note.id}`)],
+              ['Remove from this project', async () => {
+                await edit('refs', (c) => void (c.items = c.items.filter((i) => i.noteId !== note.id)));
+                await refresh();
+                toast('Removed. The thought is still in your list.');
+              }, true],
+            ]) }, icon('more'))),
+          images.length > 0 &&
+            h('div', { class: 'ref-files' }, images.map((i) => {
+              const own = h('button', { class: `ref-file ${i.file ? 'is-file' : ''}`, type: 'button', 'aria-label': imgLabel(i), onclick: () => pictureMenu(i) }, i.file ? [icon('file'), h('span', {}, i.file.name)] : picture(i, { draggable: false }));
+              return draggable(own, { item: { type: 'image', imageId: i.id } });
+            })),
+          item.annotation && h('p', { class: 'annotation' }, item.annotation),
+          h(
+            'div',
+            { class: 'ref-actions no-drag' },
+            h('button', { class: 'soft', type: 'button', 'aria-label': there ? `Show ${name} on the board` : `Put ${name} on the board`, onclick: async () => {
+              if (phone.matches) goTab('board');
+              await stick([{ type: 'note', noteId: note.id }]);
+            } }, icon(there ? 'check' : 'board'), there ? 'On board' : 'Board'),
+            wordsOf(note) && h('button', { class: 'soft', type: 'button', 'aria-label': `Add the words of ${name} to the text`, onclick: () => writeIn(wordsOf(note)) }, icon('text'), 'Text')
+          )
+        );
+        return draggable(card, { item: { type: 'note', noteId: note.id }, words: wordsOf(note) });
+      }),
+    ];
+  }
+  /** A photo or file of a thought can be on the board by itself. */
+  const pictureMenu = (image) =>
+    menuSheet(imgLabel(image), [
+      ['Put it on the board', () => {
+        if (phone.matches) goTab('board');
+        stick([{ type: 'image', imageId: image.id }]);
+      }],
+      [image.file ? 'Open the file' : 'See the picture', () => openImage(image)],
+    ]);
 
   // ----- related thoughts -----
 
-  const waitingFor = () => boards.openSuggestions(now.project, now.sections, now.data);
-  const dockOpen = () => localStorage.getItem('ic.dock') !== 'closed';
+  const waitingFor = () => boards.openSuggestions(now.project, now.all, now.data);
 
   /** Seen once they have been on screen. The dots stay until the next visit. */
   async function markSeen(list) {
     for (const s of list) if (s.state === 'new') await boards.markSuggestion(s.projectId, s.noteId, 'seen').catch(() => {});
   }
 
-  function relatedPanel(close) {
+  function drawRelated() {
     const { project } = now;
     const list = waitingFor();
     const state = progress[project.id] || {};
     const fresh = (now.fresh ||= new Set());
     for (const s of list) if (s.state === 'new') fresh.add(s.noteId);
     const decide = async (e, fn) => {
-      const cards = [...e.currentTarget.closest('.related').querySelectorAll('.suggestion')];
-      const at = cards.indexOf(e.currentTarget.closest('.suggestion'));
+      const at = [...now.root.querySelectorAll('.related .suggestion')].indexOf(e.currentTarget.closest('.suggestion'));
       e.currentTarget.disabled = true;
       await saving(fn);
-      await refresh(`${project.id}:refs`);
-      const panel = document.querySelector('.overlay .related') || now?.root.querySelector('.related');
+      await refresh();
+      const panel = now?.root.querySelector('.related');
       (panel?.querySelectorAll('.suggestion')[at]?.querySelector('button') || panel?.querySelector('.find-more'))?.focus({ preventScroll: true });
     };
-    if (list.length) setTimeout(() => markSeen(list), 800);
+    if (list.length && (!phone.matches || now.view.tab === 'refs')) setTimeout(() => markSeen(list), 800);
     return h(
       'div',
       { class: 'related' },
-      h('div', { class: 'related-head' }, icon('sparkle'), h('div', {}, h('h2', {}, 'Related thoughts'), h('p', { class: 'muted small' }, state.busy ? 'Looking…' : list.length ? count(list.length, 'suggestion') : 'Ideas from your library')), close),
+      h('div', { class: 'related-head' }, icon('sparkle'), h('div', {}, h('h2', {}, 'Related thoughts'), h('p', { class: 'muted small' }, state.busy ? 'Looking…' : list.length ? count(list.length, 'suggestion') : 'Ideas from your library'))),
       list.map((s) => {
         const n = now.notes[s.noteId];
-        const name = n.title || n.text.slice(0, 50) || 'Thought';
-        return h(
-          'article',
-          { class: 'suggestion' },
-          thumb(attached(n).map((id) => now.images[id]).filter(Boolean), n),
-          h('div', { class: 'suggestion-words' }, h('h3', {}, fresh.has(n.id) && h('span', { class: 'new-dot', role: 'img', 'aria-label': 'New' }), name), n.title && n.text && h('p', { class: 'excerpt' }, n.text), s.reason && h('p', { class: 'reason' }, s.reason)),
+        const name = nameOfNote(n);
+        const add = () => saving(() => boards.addNote(project.id, n.id));
+        return draggable(
           h(
-            'div',
-            { class: 'suggestion-actions' },
-            h('button', { class: 'soft', type: 'button', 'aria-label': `Add ${name}`, onclick: (e) => decide(e, () => boards.addNote(project.id, n.id, { anywhere: true })) }, icon('plus'), 'Add'),
-            h('button', { class: 'quiet', type: 'button', 'aria-label': `Dismiss ${name}`, onclick: (e) => decide(e, () => boards.markSuggestion(project.id, n.id, 'dismissed')) }, 'Dismiss')
-          )
+            'article',
+            { class: 'suggestion' },
+            thumb(attached(n).map((id) => now.images[id]).filter(Boolean), n),
+            h('div', { class: 'suggestion-words' }, h('h3', {}, fresh.has(n.id) && h('span', { class: 'new-dot', role: 'img', 'aria-label': 'New' }), name), n.title && n.text && h('p', { class: 'excerpt' }, n.text), s.reason && h('p', { class: 'reason' }, s.reason)),
+            h(
+              'div',
+              { class: 'suggestion-actions no-drag' },
+              h('button', { class: 'soft', type: 'button', 'aria-label': `Add ${name}`, onclick: (e) => decide(e, () => boards.addNote(project.id, n.id)) }, icon('plus'), 'Add'),
+              h('button', { class: 'quiet', type: 'button', 'aria-label': `Dismiss ${name}`, onclick: (e) => decide(e, () => boards.markSuggestion(project.id, n.id, 'dismissed')) }, 'Dismiss')
+            )
+          ),
+          { item: { type: 'note', noteId: n.id }, words: wordsOf(n), before: add }
         );
       }),
       !list.length && !state.busy && h('p', { class: 'muted related-empty' }, state.found === 0 ? 'Nothing more found for now. New thoughts that fit will show up here.' : 'No suggestions right now. New thoughts that fit will show up here.'),
@@ -825,41 +846,15 @@ export function projectScreens(tools) {
     );
   }
 
-  function drawRelated() {
-    if (!now) return;
-    const list = waitingFor();
-    const dock = now.root.querySelector('.dock');
-    const inDock = docked.matches && dockOpen();
-    now.root.querySelector('.board-page').classList.toggle('with-dock', inDock);
-    const button = now.root.querySelector('.related-button');
-    button.hidden = inDock;
-    button.lastChild.textContent = list.length ? `Related · ${list.length}` : 'Related';
-    button.classList.toggle('has-new', list.some((s) => s.state === 'new'));
-    dock.replaceChildren(
-      ...(inDock
-        ? [relatedPanel(h('button', { class: 'icon', type: 'button', 'aria-label': 'Hide related thoughts', onclick: () => {
-            localStorage.setItem('ic.dock', 'closed');
-            drawRelated();
-            button.focus();
-          } }, icon('next')))]
-        : [])
-    );
-    const sheet = document.querySelector('.overlay.side .related');
-    if (sheet) {
-      const box = sheet.closest('.sheet');
-      const { scrollTop } = box;
-      sheet.replaceWith(relatedPanel());
-      box.scrollTop = scrollTop;
-    }
+  function drawRefs() {
+    const box = now.root.querySelector('.part-refs');
+    const { scrollTop } = box;
+    box.replaceChildren(...[...drawInspiration(), drawRelated()].filter(Boolean));
+    box.scrollTop = scrollTop;
+    const waitingNow = waitingFor();
+    now.root.querySelector('.part-tabs [data-tab="refs"]').classList.toggle('has-new', waitingNow.some((s) => s.state === 'new'));
   }
-  function openRelated() {
-    if (docked.matches) {
-      localStorage.setItem('ic.dock', 'open');
-      drawRelated();
-      now.root.querySelector('.dock button')?.focus();
-    } else overlay(() => relatedPanel(), { className: 'side', label: 'Related thoughts' });
-  }
-  onProgress((id) => isOn(id) && refresh('none'));
+  onProgress((id) => isOn(id) && refresh());
 
   // ----- the page -----
 
@@ -878,53 +873,109 @@ export function projectScreens(tools) {
       TYPES.map((t) => [`${t.label}${typeOf(now.project).id === t.id ? ' ✓' : ''}`, async () => {
         if (now.project.type === t.id) return;
         await flushAll();
-        await saving(() => boards.changeType(now.project.id, t.id));
-        toast('Changed. Everything you wrote or added is still here.');
+        await saving(() => boards.updateProject(now.project.id, { type: t.id }));
         render();
       }])
     );
 
+  /** The line between the text and the board: drag it, or use the arrow keys. */
+  function divider() {
+    const size = () => Math.min(75, Math.max(15, Number(localStorage.getItem('ic.split')) || 36));
+    const set = (n) => {
+      localStorage.setItem('ic.split', String(Math.round(Math.min(75, Math.max(15, n)))));
+      show();
+    };
+    const show = () => {
+      line.closest('.work-main')?.style.setProperty('--text', `${size()}%`);
+      line.setAttribute('aria-valuenow', String(size()));
+    };
+    const line = h('div', { class: 'split', role: 'separator', tabindex: '0', 'aria-orientation': 'horizontal', 'aria-label': 'Height of the text. Use the arrow keys.', 'aria-valuemin': '15', 'aria-valuemax': '75', onkeydown: (e) => {
+      const step = { ArrowUp: -5, ArrowDown: 5 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      set(size() + step);
+    }, onpointerdown: (e) => {
+      e.preventDefault();
+      line.setPointerCapture(e.pointerId);
+      line.onpointermove = (m) => {
+        const box = line.closest('.work-main').getBoundingClientRect();
+        set(((m.clientY - box.top) / box.height) * 100);
+      };
+      line.onpointerup = line.onpointercancel = () => (line.onpointermove = null);
+    } });
+    return { line, show };
+  }
+
   async function board(id, tab) {
     await flushAll();
     const next = await load(id);
-    if (!next) return page('board-screen', '#/projects', h('div', { class: 'page-head' }, h('h1', {}, 'Project not found')), h('p', { class: 'muted' }, 'It may have been deleted on another device.'), h('p', {}, h('a', { class: 'text-link', href: '#/projects' }, 'Back to projects')));
+    if (!next) return page('missing-page', '#/projects', h('div', { class: 'page-head' }, h('h1', {}, 'Project not found')), h('p', { class: 'muted' }, 'It may have been deleted on another device.'), h('p', {}, h('a', { class: 'text-link', href: '#/projects' }, 'Back to projects')));
     const { project } = next;
-    const outline = tab === 'outline';
-    const type = typeOf(project);
     const brief = project.description ?? project.summary ?? '';
-    const tabs = h('nav', { class: 'chips', 'aria-label': 'View' }, [['', 'Board'], ['/outline', type.outline]].map(([path, label]) => h('a', { href: `#/project/${id}${path}`, 'aria-current': (path === '/outline') === outline && 'page' }, label)));
+    const view = (views[id] ||= { tab: 'text' });
+    const text = richText(next.parts.text.doc, {
+      label: 'Project text',
+      placeholder: phone.matches ? 'Write here…' : 'Write here, or drag a thought in…',
+      onChange: saveText,
+      onDone: () => flush('text').then(sync),
+      tools: [h('button', { class: 'copy-text', type: 'button', onclick: copy }, icon('copy'), 'Copy text')],
+    });
+    const pins = pinBoard({ view, on: boardEvents });
+    const split = divider();
     const root = page(
       'board-screen',
       '#/projects',
       h(
         'div',
-        { class: `board-page ${outline ? 'outline' : ''}` },
+        { class: 'board-page' },
         h(
           'div',
           { class: 'board-head' },
           typeTile(project),
-          h('div', { class: 'board-name' }, h('h1', {}, project.name), h('p', { class: 'muted' }, type.label, project.status === 'done' && ' · Completed')),
-          h('button', { class: 'primary go add-thought', type: 'button', onclick: () => addSheet() }, icon('plus'), 'Add thought'),
-          h('button', { class: 'icon', type: 'button', 'aria-label': 'More for this project', onclick: () => menuSheet(project.name, [['Rename', () => rename(project)], ['Edit description', editBrief], ['Change type', typeSheet], ['Add a section', addSectionSheet], statusRow(project), ['Delete project', () => remove(project), true]]) }, icon('more'))
+          h('div', { class: 'board-name' }, h('h1', {}, project.name), h('button', { class: 'brief', type: 'button', 'aria-label': 'Edit description', onclick: editBrief }, brief || 'Describe this project to find related thoughts')),
+          h('span', { class: 'save-state', role: 'status', 'data-state': 'saved' }, 'Saved'),
+          h('button', { class: 'icon', type: 'button', 'aria-label': 'More for this project', onclick: () => menuSheet(project.name, [['Copy text', copy], ['Rename', () => rename(project)], ['Edit description', editBrief], ['Change type', typeSheet], statusRow(project), ['Delete project', () => remove(project), true]]) }, icon('more'))
         ),
-        h('button', { class: 'brief', type: 'button', 'aria-label': 'Edit description', onclick: editBrief }, brief || 'Describe this project to find related thoughts'),
-        h('div', { class: 'board-tools-row' }, tabs, h('button', { class: 'related-button', type: 'button', onclick: openRelated }, icon('link'), 'Related'), h('span', { class: 'save-state', role: 'status', 'data-state': 'saved' }, 'Saved')),
-        h('div', { class: 'board-columns' }, h('div', { class: 'board-main' }, h('div', { class: 'sections' }), h('button', { class: 'add-section', type: 'button', onclick: addSectionSheet }, icon('plus'), 'Add a section')), h('aside', { class: 'dock', 'aria-label': 'Related thoughts' }))
-      ),
-      h('div', { class: 'board-bar' }, h('button', { class: 'soft', type: 'button', onclick: () => addSheet() }, icon('plus'), 'Add thought'), h('a', { class: 'primary go', href: `#/for/${id}` }, icon('mic'), 'Capture'))
+        h('div', { class: 'part-tabs', role: 'group', 'aria-label': 'Part of the project' }, [['text', 'Text'], ['board', 'Board'], ['refs', 'Inspiration']].map(([slug, label]) => h('button', { type: 'button', 'data-tab': slug, onclick: () => {
+          goTab(slug);
+          if (slug === 'refs') drawRefs();
+        } }, label))),
+        h(
+          'div',
+          { class: 'workspace' },
+          h(
+            'div',
+            { class: 'work-main' },
+            h('section', { class: 'part-text', 'aria-label': 'Text' }, text.el),
+            split.line,
+            h('section', { class: 'part-board', 'aria-label': 'Board' }, pins.el, h('button', { class: 'primary go add-to-board', type: 'button', 'aria-label': 'Add to the board', onclick: addToBoard }, icon('plus'), 'Add'))
+          ),
+          h('aside', { class: 'part-refs', 'aria-label': 'Inspiration' })
+        )
+      )
     );
-    now = { ...next, root, fresh: now?.project.id === id ? now.fresh : new Set() };
-    drawSections();
-    drawRelated();
+    // A file dropped beside the board would otherwise open in place of the app.
+    for (const type of ['dragover', 'drop']) root.addEventListener(type, (e) => e.dataTransfer?.types.includes('Files') && e.preventDefault());
+    now = { ...next, root, text, board: pins, view, fresh: now?.project.id === id ? now.fresh : new Set() };
     if (tab === 'related') {
       history.replaceState(null, '', `#/project/${id}`);
-      setTimeout(() => isOn(id) && !document.querySelector('.overlay') && openRelated());
+      view.tab = 'refs';
     }
+    drawBoard();
+    drawRefs();
+    split.show();
+    showTab();
+    const mine = root;
+    requestAnimationFrame(() => {
+      if (now.root !== mine || !mine.isConnected) return;
+      pins.ready();
+      if (tab === 'related' && !phone.matches) root.querySelector('.related')?.scrollIntoView({ block: 'nearest' });
+    });
     return root;
   }
 
-  // Sections and suggestions are drawn differently at each size.
-  for (const q of [phone, docked]) q.addEventListener('change', () => now?.root.isConnected && flushAll().then(() => refresh()));
+  // Inspiration has buttons on phones and dragging elsewhere.
+  phone.addEventListener('change', () => now?.root.isConnected && refresh());
 
   return { gallery, start, startFrom, board };
 }
