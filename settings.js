@@ -1,5 +1,5 @@
 // The settings on the Account screen: AI provider, API keys, models, voice
-// language and theme. Signed in, they always live in the account, whatever the user chose
+// language, theme and whether thoughts get a location. Signed in, they always live in the account, whatever the user chose
 // for their notes. This device keeps a copy of everything except the API keys,
 // so recording also works offline; the keys are only held in memory while the
 // app is open. Without an account there is just the copy on this device.
@@ -22,16 +22,18 @@ export const current = () => ({
   models: pick((p) => localStorage.getItem(`ic.model.${p}`)),
   lang: localStorage.getItem('ic.lang') || '',
   theme: localStorage.getItem('ic.theme') || '',
+  location: localStorage.getItem('ic.location') || '', // 'off', or on
 });
 
 function storePrefs(s) {
   put('ic.provider', s.provider);
   put('ic.lang', s.lang);
   put('ic.theme', s.theme);
+  put('ic.location', s.location);
   for (const p of IDS) put(`ic.model.${p}`, s.models?.[p]);
 }
 
-const text = (s) => JSON.stringify([s?.provider || '', s?.lang || '', s?.theme || '', IDS.map((p) => s?.models?.[p] || '')]);
+const text = (s) => JSON.stringify([s?.provider || '', s?.lang || '', s?.theme || '', s?.location || '', IDS.map((p) => s?.models?.[p] || '')]);
 const samePrefs = (a, b) => text(a) === text(b);
 const same = (a, b) => samePrefs(a, b) && IDS.every((p) => (a?.keys?.[p] || '') === (b?.keys?.[p] || ''));
 
@@ -103,6 +105,7 @@ export async function refresh() {
     provider: remote?.provider || local?.provider || '',
     lang: remote?.lang || local?.lang || '',
     theme: remote?.theme || local?.theme || '',
+    location: remote?.location || local?.location || '',
     keys: { ...(remote ? {} : before.keys), ...unsavedKeys, ...remote?.keys },
     models: { ...local?.models, ...remote?.models },
   };

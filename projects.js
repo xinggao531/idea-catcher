@@ -650,11 +650,15 @@ export function projectScreens(tools) {
     };
     draw();
     overlay(
-      () =>
+      (close) =>
         h(
           'div',
           { class: 'add-sheet' },
-          h('h3', {}, 'Add thoughts'),
+          h('h3', {}, 'Find more thoughts'),
+          h('button', { class: 'primary new-for suggest-more', type: 'button', onclick: () => {
+            close();
+            findMore(now.project.id);
+          } }, icon('sparkle'), 'Suggest more for me'),
           h('a', { class: 'soft new-for', href: `#/for/${now.project.id}` }, icon('mic'), 'New thought for this project'),
           h('label', { class: 'search-box' }, icon('search'), h('input', { type: 'search', 'aria-label': 'Search your thoughts', placeholder: 'Search your thoughts', oninput: (e) => {
             q = e.target.value;
@@ -662,7 +666,7 @@ export function projectScreens(tools) {
           } })),
           list
         ),
-      { label: 'Add thoughts', className: 'tall' }
+      { label: 'Find more thoughts', className: 'tall' }
     );
   }
 
@@ -740,12 +744,49 @@ export function projectScreens(tools) {
     if (view.tab === 'board') now.board.ready();
   }
 
+  // How the text and the board share the page. Remembered on this device; phones show one part at a time.
+  const LAYOUTS = [
+    ['stacked', 'Text above the board', 'stacked'],
+    ['beside', 'Text beside the board', 'beside'],
+    ['text', 'Only the text', 'text'],
+    ['board', 'Only the board', 'board'],
+  ];
+  const layout = () => LAYOUTS.find(([id]) => id === localStorage.getItem('ic.layout'))?.[0] || 'stacked';
+  function setLayout(id) {
+    localStorage.setItem('ic.layout', id);
+    if (id === 'stacked' || id === 'beside') localStorage.setItem('ic.layout.both', id);
+    showLayout();
+    now.board.ready();
+  }
+  function showLayout() {
+    const { root, split } = now;
+    root.querySelector('.board-page').dataset.layout = layout();
+    root.querySelectorAll('.layouts button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === layout())));
+    split.show();
+  }
+  /** Before showing something on the board: bring the board back if only the text is on the page. */
+  function revealBoard() {
+    if (phone.matches) goTab('board');
+    else if (layout() === 'text') setLayout(localStorage.getItem('ic.layout.both') || 'stacked');
+  }
+  const boardIsHidden = () => !phone.matches && layout() === 'text';
+
+  // Beside the text and board, Inspiration can be closed. Remembered on this device; phones have a tab for it.
+  const refsClosed = () => !phone.matches && localStorage.getItem('ic.refs') === 'closed';
+  function showRefs(open) {
+    if (open) localStorage.removeItem('ic.refs');
+    else localStorage.setItem('ic.refs', 'closed');
+    now.root.querySelector('.board-page').classList.toggle('refs-closed', !open);
+    drawRefs();
+    now.root.querySelector(open ? '.close-refs' : '.open-refs').focus({ preventScroll: true });
+  }
+
   function drawInspiration() {
     const onBoard = new Set(now.parts.board.items.map((i) => i.noteId || i.imageId));
     const refs = now.parts.refs.items.map((item) => ({ item, note: now.notes[item.noteId] })).filter((r) => r.note);
     return [
-      h('div', { class: 'refs-head' }, h('h2', {}, 'Inspiration'), h('button', { class: 'soft', type: 'button', 'aria-label': 'Add thoughts', onclick: addThoughts }, icon('plus'), 'Add')),
-      !refs.length && h('p', { class: 'muted' }, 'Add thoughts that belong to this project. Then put them on the board or in the text.'),
+      h('div', { class: 'refs-head' }, h('h2', {}, 'Inspiration'), h('button', { class: 'icon close-refs', type: 'button', 'aria-label': 'Close Inspiration', title: 'Close Inspiration', onclick: () => showRefs(false) }, icon('close'))),
+      !refs.length && h('p', { class: 'muted' }, 'Use Find more to add thoughts that belong to this project. Then put them on the board or in the text.'),
       ...refs.map(({ item, note }) => {
         const name = nameOfNote(note);
         const images = attached(note).map((id) => now.images[id]).filter(Boolean);
@@ -772,8 +813,9 @@ export function projectScreens(tools) {
             'div',
             { class: 'ref-actions no-drag' },
             h('button', { class: 'soft', type: 'button', 'aria-label': there ? `Show ${name} on the board` : `Put ${name} on the board`, onclick: async () => {
-              if (phone.matches) goTab('board');
+              if (phone.matches || there) revealBoard();
               await stick([{ type: 'note', noteId: note.id }]);
+              if (boardIsHidden()) toast('Added to the board');
             } }, icon(there ? 'check' : 'board'), there ? 'On board' : 'Board'),
             wordsOf(note) && h('button', { class: 'soft', type: 'button', 'aria-label': `Add the words of ${name} to the text`, onclick: () => writeIn(wordsOf(note)) }, icon('text'), 'Text')
           )
@@ -787,7 +829,7 @@ export function projectScreens(tools) {
     menuSheet(imgLabel(image), [
       ['Put it on the board', () => {
         if (phone.matches) goTab('board');
-        stick([{ type: 'image', imageId: image.id }]);
+        stick([{ type: 'image', imageId: image.id }]).then(() => boardIsHidden() && toast('Added to the board'));
       }],
       [image.file ? 'Open the file' : 'See the picture', () => openImage(image)],
     ]);
@@ -815,7 +857,7 @@ export function projectScreens(tools) {
       const panel = now?.root.querySelector('.related');
       (panel?.querySelectorAll('.suggestion')[at]?.querySelector('button') || panel?.querySelector('.find-more'))?.focus({ preventScroll: true });
     };
-    if (list.length && (!phone.matches || now.view.tab === 'refs')) setTimeout(() => markSeen(list), 800);
+    if (list.length && !refsClosed() && (!phone.matches || now.view.tab === 'refs')) setTimeout(() => markSeen(list), 800);
     return h(
       'div',
       { class: 'related' },
@@ -842,7 +884,7 @@ export function projectScreens(tools) {
       }),
       !list.length && !state.busy && h('p', { class: 'muted related-empty' }, state.found === 0 ? 'Nothing more found for now. New thoughts that fit will show up here.' : 'No suggestions right now. New thoughts that fit will show up here.'),
       state.problem && h('p', { class: 'form-error', role: 'status' }, `The AI couldn't be reached, so only shared words were compared. (${state.problem})`),
-      h('button', { class: 'find-more', type: 'button', 'aria-disabled': String(!!state.busy), onclick: () => findMore(project.id) }, icon('search'), state.busy ? 'Looking through your thoughts…' : 'Find more')
+      h('button', { class: 'find-more', type: 'button', 'aria-disabled': String(!!state.busy), onclick: () => !state.busy && addThoughts() }, icon('search'), state.busy ? 'Looking through your thoughts…' : 'Find more')
     );
   }
 
@@ -852,7 +894,7 @@ export function projectScreens(tools) {
     box.replaceChildren(...[...drawInspiration(), drawRelated()].filter(Boolean));
     box.scrollTop = scrollTop;
     const waitingNow = waitingFor();
-    now.root.querySelector('.part-tabs [data-tab="refs"]').classList.toggle('has-new', waitingNow.some((s) => s.state === 'new'));
+    now.root.querySelectorAll('.part-tabs [data-tab="refs"], .open-refs').forEach((b) => b.classList.toggle('has-new', waitingNow.some((s) => s.state === 'new')));
   }
   onProgress((id) => isOn(id) && refresh());
 
@@ -878,19 +920,23 @@ export function projectScreens(tools) {
       }])
     );
 
-  /** The line between the text and the board: drag it, or use the arrow keys. */
+  /** The line between the text and the board, stacked or side by side: drag it, or use the arrow keys. */
   function divider() {
-    const size = () => Math.min(75, Math.max(15, Number(localStorage.getItem('ic.split')) || 36));
+    const beside = () => layout() === 'beside';
+    const key = () => (beside() ? 'ic.split.beside' : 'ic.split');
+    const size = () => Math.min(75, Math.max(beside() ? 25 : 15, Number(localStorage.getItem(key())) || (beside() ? 45 : 36)));
     const set = (n) => {
-      localStorage.setItem('ic.split', String(Math.round(Math.min(75, Math.max(15, n)))));
+      localStorage.setItem(key(), String(Math.round(Math.min(75, Math.max(15, n)))));
       show();
     };
     const show = () => {
       line.closest('.work-main')?.style.setProperty('--text', `${size()}%`);
       line.setAttribute('aria-valuenow', String(size()));
+      line.setAttribute('aria-orientation', beside() ? 'vertical' : 'horizontal');
+      line.setAttribute('aria-label', `${beside() ? 'Width' : 'Height'} of the text. Use the arrow keys.`);
     };
-    const line = h('div', { class: 'split', role: 'separator', tabindex: '0', 'aria-orientation': 'horizontal', 'aria-label': 'Height of the text. Use the arrow keys.', 'aria-valuemin': '15', 'aria-valuemax': '75', onkeydown: (e) => {
-      const step = { ArrowUp: -5, ArrowDown: 5 }[e.key];
+    const line = h('div', { class: 'split', role: 'separator', tabindex: '0', 'aria-valuemin': '15', 'aria-valuemax': '75', onkeydown: (e) => {
+      const step = (beside() ? { ArrowLeft: -5, ArrowRight: 5 } : { ArrowUp: -5, ArrowDown: 5 })[e.key];
       if (!step) return;
       e.preventDefault();
       set(size() + step);
@@ -899,7 +945,7 @@ export function projectScreens(tools) {
       line.setPointerCapture(e.pointerId);
       line.onpointermove = (m) => {
         const box = line.closest('.work-main').getBoundingClientRect();
-        set(((m.clientY - box.top) / box.height) * 100);
+        set((beside() ? (m.clientX - box.left) / box.width : (m.clientY - box.top) / box.height) * 100);
       };
       line.onpointerup = line.onpointercancel = () => (line.onpointermove = null);
     } });
@@ -910,6 +956,7 @@ export function projectScreens(tools) {
     await flushAll();
     const next = await load(id);
     if (!next) return page('missing-page', '#/projects', h('div', { class: 'page-head' }, h('h1', {}, 'Project not found')), h('p', { class: 'muted' }, 'It may have been deleted on another device.'), h('p', {}, h('a', { class: 'text-link', href: '#/projects' }, 'Back to projects')));
+    if (tab === 'related') localStorage.removeItem('ic.refs');
     const { project } = next;
     const brief = project.description ?? project.summary ?? '';
     const view = (views[id] ||= { tab: 'text' });
@@ -927,13 +974,15 @@ export function projectScreens(tools) {
       '#/projects',
       h(
         'div',
-        { class: 'board-page' },
+        { class: `board-page ${localStorage.getItem('ic.refs') === 'closed' ? 'refs-closed' : ''}` },
         h(
           'div',
           { class: 'board-head' },
           typeTile(project),
           h('div', { class: 'board-name' }, h('h1', {}, project.name), h('button', { class: 'brief', type: 'button', 'aria-label': 'Edit description', onclick: editBrief }, brief || 'Describe this project to find related thoughts')),
           h('span', { class: 'save-state', role: 'status', 'data-state': 'saved' }, 'Saved'),
+          h('div', { class: 'layouts', role: 'group', 'aria-label': 'Arrange the text and board' }, LAYOUTS.map(([id, label, image]) => h('button', { type: 'button', 'data-id': id, 'aria-label': label, title: label, onclick: () => setLayout(id) }, icon(image)))),
+          h('button', { class: 'soft open-refs', type: 'button', onclick: () => showRefs(true) }, icon('bookmark'), 'Inspiration'),
           h('button', { class: 'icon', type: 'button', 'aria-label': 'More for this project', onclick: () => menuSheet(project.name, [['Copy text', copy], ['Rename', () => rename(project)], ['Edit description', editBrief], ['Change type', typeSheet], statusRow(project), ['Delete project', () => remove(project), true]]) }, icon('more'))
         ),
         h('div', { class: 'part-tabs', role: 'group', 'aria-label': 'Part of the project' }, [['text', 'Text'], ['board', 'Board'], ['refs', 'Inspiration']].map(([slug, label]) => h('button', { type: 'button', 'data-tab': slug, onclick: () => {
@@ -956,14 +1005,14 @@ export function projectScreens(tools) {
     );
     // A file dropped beside the board would otherwise open in place of the app.
     for (const type of ['dragover', 'drop']) root.addEventListener(type, (e) => e.dataTransfer?.types.includes('Files') && e.preventDefault());
-    now = { ...next, root, text, board: pins, view, fresh: now?.project.id === id ? now.fresh : new Set() };
+    now = { ...next, root, text, board: pins, split, view, fresh: now?.project.id === id ? now.fresh : new Set() };
     if (tab === 'related') {
       history.replaceState(null, '', `#/project/${id}`);
       view.tab = 'refs';
     }
     drawBoard();
     drawRefs();
-    split.show();
+    showLayout();
     showTab();
     const mine = root;
     requestAnimationFrame(() => {

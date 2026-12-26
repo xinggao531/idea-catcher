@@ -96,3 +96,16 @@ test('new stickers find a free place, also on a narrow screen', () => {
   for (const [n, a] of items.entries()) for (const b of items.slice(n + 1)) assert.ok(Math.abs(a.x - b.x) >= 176 || Math.abs(a.y - b.y) >= 200);
   assert.ok(items.every((i) => i.y >= 100));
 });
+
+test('the nearest town is found, and a big city reaches further', async () => {
+  const { gunzipSync } = await import('node:zlib');
+  const { readFile } = await import('node:fs/promises');
+  const { nearest } = await import('../../places.js');
+  const list = gunzipSync(await readFile(new URL('../../places.bin', import.meta.url))).toString();
+  const at = (...p) => nearest(list, ...p);
+  assert.deepEqual(at(42.3736, -71.1097), { name: 'Cambridge', area: 'US|MA' });
+  assert.deepEqual(at(37.7694, -122.4862), { name: 'San Francisco', area: 'US|CA' });
+  assert.deepEqual(at(48.8606, 2.3376), { name: 'Paris', area: 'FR' });
+  assert.equal(at(31.2304, 121.4737).name, 'Shanghai');
+  assert.equal(at(30, -40), null); // the middle of the ocean
+});

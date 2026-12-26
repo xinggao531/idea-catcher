@@ -290,7 +290,7 @@ export function pinBoard({ view, on }) {
       const p = at(clientX, clientY);
       return keepIn(p.x - STICKER_W / 2, p.y - 24);
     },
-    visible: () => ({ x: scroller.scrollLeft / view.zoom, y: scroller.scrollTop / view.zoom, width: scroller.clientWidth / view.zoom }),
+    visible: () => ({ x: scroller.scrollLeft / view.zoom, y: scroller.scrollTop / view.zoom, width: (scroller.clientWidth || 700) / view.zoom }),
     show(id) {
       const item = find(id);
       if (!item) return;
